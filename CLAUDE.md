@@ -228,8 +228,14 @@ reference for the player site. What it means here:
   per_block (the flat amount on orders that reach the threshold) or percent
   (`agent_commission_deposit_percent` / `agent_commission_withdrawal_percent`
   of every order). The agent must also have commission enabled.
-- A deposit needs a bank reference or a payment screenshot, either one
-  (`AgentOrder::hasPaymentEvidence()`); approve on that, never on the reference alone.
+- A player's deposit needs the payment slip (a screenshot) and nothing typed: there is
+  no bank-reference box on the website, and the Telegram bot asks for a photo. The order
+  and its slip are saved in one transaction, so a deposit never exists without one, and
+  one slip file backs one deposit (`DepositProof::fingerprintInUse()`, freed when the
+  deposit is cancelled or rejected). `AgentOrder::hasPaymentEvidence()` is the slip
+  only; an older order that has just a reference gets its slip added from the wallet.
+  The agent's Direct Deposit is different: the agent enters the reference of money they
+  received themselves.
 - Payment screenshots live in `deposit_proofs` (database, not disk: the
   container is replaced on deploy), re-encoded by `DepositProofStore`, and are
   served only to the player, the assigned agent and an admin.

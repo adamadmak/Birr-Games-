@@ -424,6 +424,9 @@ class DepositBonusService
             ->where('type', 'deposit')
             ->where('status', 'success')
             ->where('source_type', 'agent_order')
+            // An agent can hand out free play credit as "locked". That is not a deposit:
+            // it must not use up the player's first-deposit offer.
+            ->where(fn ($query) => $query->whereNull('metadata->withdrawable_status')->orWhere('metadata->withdrawable_status', '!=', 'locked'))
             ->when($exceptOrderId, fn ($query) => $query->where('source_id', '!=', $exceptOrderId))
             ->exists();
     }

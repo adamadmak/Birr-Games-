@@ -531,7 +531,7 @@ class AgentPortalController
                 throw ValidationException::withMessages(['status' => 'This deposit has already been processed.']);
             }
             if ($validated['status'] === 'success' && ! $lockedOrder->hasPaymentEvidence()) {
-                throw ValidationException::withMessages(['status' => 'The player has not sent a bank reference or a payment screenshot yet.']);
+                throw ValidationException::withMessages(['status' => 'The player has not uploaded the payment slip yet. Ask them to add it from their wallet.']);
             }
 
             $lockedAgent = Agent::query()->lockForUpdate()->findOrFail($agent->id);
@@ -791,7 +791,8 @@ class AgentPortalController
         $validated['reference'] = trim($validated['reference']);
 
         $ranLow = false;
-        DB::transaction(function () use ($agent, $validated, $rules, $agentLedger, &$ranLow): void {
+        $bonus = null;
+        DB::transaction(function () use ($agent, $validated, $rules, $agentLedger, &$ranLow, &$bonus): void {
             $lockedAgent = Agent::query()->lockForUpdate()->findOrFail($agent->id);
             if (AgentOrder::query()
                 ->where('agent_id', $lockedAgent->id)
@@ -868,13 +869,25 @@ class AgentPortalController
                     'reference' => $validated['reference'],
                 ],
             ]);
+
+            // A real deposit earns the deposit bonus exactly as one approved from a bank
+            // reference does: cash stays withdrawable, the bonus is play-only on top.
+            // "Locked" is free play credit handed out by hand, not a deposit, so it earns nothing.
+            if ($validated['withdrawable_status'] === 'withdrawable') {
+                $bonus = app(\App\Services\DepositBonusService::class)->grantForDeposit($user, $order, (float) $validated['amount']);
+            }
         });
 
         if ($ranLow) {
             app(\App\Services\AgentNotifier::class)->lowFloat($this->agent($request)->fresh(), $rules->agentMinimumFloat());
         }
 
-        return back()->with('agent_status', 'Deposit completed against reference '.$validated['reference'].' and recorded in the Birr ledger.');
+        $message = 'Deposit completed against reference '.$validated['reference'].' and recorded in the Birr ledger.';
+        if ($bonus) {
+            $message .= ' A deposit bonus of '.number_format((float) $bonus->amount, 2).' ETB (play-only) was added for the player.';
+        }
+
+        return back()->with('agent_status', $message);
     }
 
     public function creditTransfer(Request $request): View

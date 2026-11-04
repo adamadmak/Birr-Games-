@@ -17,9 +17,9 @@ use Illuminate\Support\Facades\Schema;
  */
 class DepositProof extends Model
 {
-    protected $fillable = ['agent_order_id', 'user_id', 'mime', 'bytes', 'width', 'height', 'data'];
+    protected $fillable = ['agent_order_id', 'user_id', 'mime', 'bytes', 'width', 'height', 'data', 'content_hash'];
 
-    protected $hidden = ['data'];
+    protected $hidden = ['data', 'content_hash'];
 
     public const ALLOWED_MIMES = ['image/jpeg', 'image/png', 'image/webp'];
 
@@ -35,23 +35,59 @@ class DepositProof extends Model
      */
     public static function ensureTable(): void
     {
-        if (Schema::hasTable('deposit_proofs')) {
+        if (! Schema::hasTable('deposit_proofs')) {
+            Schema::create('deposit_proofs', function ($table) {
+                $table->id();
+                $table->unsignedBigInteger('agent_order_id')->unique();
+                $table->unsignedBigInteger('user_id')->index();
+                $table->string('mime', 40);
+                $table->unsignedInteger('bytes')->default(0);
+                $table->unsignedSmallInteger('width')->default(0);
+                $table->unsignedSmallInteger('height')->default(0);
+                // sha256 of the file the player sent: one slip may back one deposit.
+                $table->string('content_hash', 64)->nullable()->index();
+                $table->longText('data');
+                $table->timestamps();
+            });
+
             return;
         }
 
-        Schema::create('deposit_proofs', function ($table) {
-            $table->id();
-            $table->unsignedBigInteger('agent_order_id')->unique();
-            $table->unsignedBigInteger('user_id')->index();
-            $table->string('mime', 40);
-            $table->unsignedInteger('bytes')->default(0);
-            $table->unsignedSmallInteger('width')->default(0);
-            $table->unsignedSmallInteger('height')->default(0);
-            $table->longText('data');
-            $table->timestamps();
-        });
+        // A table made before slips were mandatory has no fingerprint column yet.
+        if (! Schema::hasColumn('deposit_proofs', 'content_hash')) {
+            Schema::table('deposit_proofs', function ($table) {
+                $table->string('content_hash', 64)->nullable()->index();
+            });
+        }
     }
 
+    /** Whether slips are being fingerprinted on this database yet (the column may not be there). */
+    public static function hasFingerprintColumn(): bool
+    {
+        try {
+            return Schema::hasColumn('deposit_proofs', 'content_hash');
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    /**
+     * Whether this exact file already backs another deposit that is still open
+     * or was paid. A refused or cancelled deposit frees its slip, so a player
+     * who photographed the wrong one can try again.
+     */
+    public static function fingerprintInUse(string $fingerprint, ?int $exceptOrderId = null): bool
+    {
+        if (! self::available() || ! self::hasFingerprintColumn()) {
+            return false;
+        }
+
+        return self::query()
+            ->where('content_hash', $fingerprint)
+            ->when($exceptOrderId, fn ($query) => $query->where('agent_order_id', '!=', $exceptOrderId))
+            ->whereIn('agent_order_id', AgentOrder::query()->whereIn('status', ['pending', 'success'])->select('id'))
+            ->exists();
+    }
     public static function available(): bool
     {
         try {

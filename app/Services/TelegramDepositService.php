@@ -90,7 +90,7 @@ final class TelegramDepositService
             'account_name' => $account->account_name,
             'account_number' => $account->account_number,
             'status' => 'pending',
-            'notes' => 'Telegram deposit instructions sent; awaiting the player bank reference.',
+            'notes' => 'Telegram deposit instructions sent; awaiting the player\'s payment slip.',
         ]);
 
         $subscriber->update([
@@ -101,16 +101,14 @@ final class TelegramDepositService
         return $order->load(['agent', 'gateway']);
     }
 
-    public function submitReference(TelegramSubscriber $subscriber, string $reference): AgentOrder
+    /**
+     * The player sent a photo of their payment slip. It is the evidence the agent
+     * approves against, so it is required and checked like one from the website:
+     * it must be a readable picture, and a file already backing another deposit
+     * is refused.
+     */
+    public function submitProof(TelegramSubscriber $subscriber, string $raw): AgentOrder
     {
-        $reference = trim($reference);
-        if (mb_strlen($reference) < 3 || mb_strlen($reference) > 100) {
-            throw new RuntimeException('Enter a bank reference between 3 and 100 characters.');
-        }
-        if (AgentOrder::query()->where('reference', $reference)->exists()) {
-            throw new RuntimeException('That bank reference has already been submitted. Check it and try again.');
-        }
-
         $order = AgentOrder::query()
             ->whereKey((int) data_get($subscriber->pending_payload, 'order_id'))
             ->where('user_id', $subscriber->user_id)
@@ -123,15 +121,21 @@ final class TelegramDepositService
             throw new RuntimeException('This deposit order is no longer pending. Start a new deposit.');
         }
 
-        $order->update([
-            'reference' => $reference,
-            'notes' => 'Bank reference submitted through Telegram; awaiting agent approval.',
-        ]);
+        if (\App\Models\DepositProof::fingerprintInUse(DepositProofStore::fingerprint($raw), $order->id)) {
+            throw new RuntimeException('That payment slip was already used for another deposit. Send the slip for this payment.');
+        }
+
+        try {
+            app(DepositProofStore::class)->storeRaw($order, $raw);
+        } catch (\InvalidArgumentException $exception) {
+            throw new RuntimeException($exception->getMessage());
+        }
+
+        $order->update(['notes' => 'Payment slip sent through Telegram; awaiting agent approval.']);
         $subscriber->update(['pending_action' => null, 'pending_payload' => null]);
 
         return $order->fresh(['agent', 'gateway']);
     }
-
     public function cancel(TelegramSubscriber $subscriber): void
     {
         if ($subscriber->pending_action === 'deposit_reference') {
@@ -143,7 +147,7 @@ final class TelegramDepositService
                 ->update([
                     'status' => 'cancelled',
                     'processed_at' => now(),
-                    'notes' => 'Cancelled by the player from Telegram before submitting a bank reference.',
+                    'notes' => 'Cancelled by the player from Telegram before sending a payment slip.',
                 ]);
         }
 

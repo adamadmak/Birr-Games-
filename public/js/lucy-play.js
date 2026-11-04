@@ -471,7 +471,7 @@ document.addEventListener('DOMContentLoaded', () => {
             showError('');
             steps.forEach((step) => step.classList.toggle('active', step.dataset.depositStep === 'amount'));
         };
-        const openDraft = (draft, error, reference) => {
+        const openDraft = (draft, error) => {
             const card = draft.accountId ? depositDialog.querySelector(`[data-deposit-agent][data-account-id="${draft.accountId}"]`) : null;
             const id = draft.gatewayId || (card ? card.dataset.gatewayId : '');
             const method = document.querySelector(`[data-deposit-method][data-gateway-id="${id}"]`);
@@ -483,8 +483,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (card) { pickAgent(card); fillConfirmation(); }
             const step = card && draft.step === 'reference' ? 'reference' : 'agent';
             if (step === 'reference') {
-                const input = form.querySelector('input[name="reference"]');
-                if (input && reference) input.value = reference;
+                // The picture itself cannot be put back by script: say why it is empty again.
                 showError(error);
             }
             showStep(step);
@@ -529,7 +528,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 accountId: depositDialog.dataset.oldAccount,
                 amount: depositDialog.dataset.oldAmount,
                 step: 'reference',
-            }, depositDialog.dataset.depositError, depositDialog.dataset.oldReference);
+            }, depositDialog.dataset.depositError);
         } else if (resume) {
             const draft = readDraft();
             const card = draft && draft.accountId ? depositDialog.querySelector(`[data-deposit-agent][data-account-id="${draft.accountId}"]`) : null;
@@ -717,6 +716,9 @@ document.addEventListener('DOMContentLoaded', () => {
         const input = document.querySelector('[data-deposit-proof]');
         const preview = document.querySelector('[data-deposit-proof-preview]');
         if (!input || !preview) return;
+        // The slip is required: the submit button stays off until a picture is chosen.
+        const submit = input.form?.querySelector('[data-deposit-submit]');
+        const sync = () => { if (submit) submit.disabled = !(input.files && input.files.length); };
         let url = '';
         const clear = () => {
             if (url) URL.revokeObjectURL(url);
@@ -726,13 +728,16 @@ document.addEventListener('DOMContentLoaded', () => {
         };
         input.addEventListener('change', () => {
             clear();
+            sync();
             const file = input.files && input.files[0];
             if (!file || !file.type.startsWith('image/')) return;
             url = URL.createObjectURL(file);
             preview.src = url;
             preview.hidden = false;
         });
-        input.form?.addEventListener('reset', clear);
+        // form.reset() fires before the field is emptied, so look again afterwards.
+        input.form?.addEventListener('reset', () => { clear(); setTimeout(sync, 0); });
+        sync();
     }
 
     function bindProofAutosubmit() {

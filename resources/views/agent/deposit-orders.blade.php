@@ -14,7 +14,7 @@
 @if(request('tab','orders') === 'orders')
     <section class="agent-panel">
         <div class="agent-panel-head">
-            <div><h2>Deposit Order List</h2><p>Approve only after the bank reference and payment have been verified.</p></div>
+            <div><h2>Deposit Order List</h2><p>Approve only after you have checked the player's payment slip against the money received.</p></div>
             <form class="agent-inline-filter" method="GET">
                 <input type="hidden" name="tab" value="orders">
                 <select name="status" onchange="this.form.submit()">
@@ -28,11 +28,11 @@
         </div>
         <div class="agent-table-wrap">
             <table class="agent-table agent-deposit-table">
-                <thead><tr><th>Reference</th><th>Customer</th><th>Amount</th><th>Method</th><th>Receiving Account</th><th>Status</th><th>Date</th><th>Actions</th></tr></thead>
+                <thead><tr><th>Payment slip</th><th>Customer</th><th>Amount</th><th>Method</th><th>Receiving Account</th><th>Status</th><th>Date</th><th>Actions</th></tr></thead>
                 <tbody>
                 @forelse($orders as $order)
                     <tr>
-                        <td><code>{{ $order->reference ?: (isset($proofOrderIds[$order->id]) ? 'Screenshot only' : 'Awaiting reference') }}</code>@if(isset($proofOrderIds[$order->id]))<br><small><a href="{{ route('agent.deposit-orders.proof', $order) }}" target="_blank" rel="noopener">&#128206; View payment screenshot</a></small>@endif</td>
+                        <td>@if(isset($proofOrderIds[$order->id]))<a href="{{ route('agent.deposit-orders.proof', $order) }}" target="_blank" rel="noopener">&#128206; View payment slip</a>@else<code>Awaiting slip</code>@endif @if($order->reference)<br><small>Old reference: <code>{{ $order->reference }}</code></small>@endif</td>
                         <td><strong>{{ $order->user?->name ?: 'Member' }}</strong><br><small>{{ $order->user?->phone ?: ($order->user?->username ? '@'.$order->user->username : '—') }}</small></td>
                         <td><strong>{{ \App\Support\Money::format($order->amount,2) }}</strong></td>
                         <td>{{ $order->gateway?->name ?: 'Agent bank' }}</td>
@@ -40,7 +40,7 @@
                         <td><span class="agent-badge {{ $order->status }}">{{ ucfirst($order->status) }}</span></td>
                         <td>{{ $order->created_at?->format('M d, Y h:i A') }}</td>
                         <td>
-                            @if($order->status === 'pending' && ($order->reference || isset($proofOrderIds[$order->id])))
+                            @if($order->status === 'pending' && isset($proofOrderIds[$order->id]))
                                 <div class="agent-deposit-actions">
                                     <form method="POST" action="{{ route('agent.deposit-orders.process', $order) }}" data-confirm="Approve this payment and credit the player wallet?" >
                                         @csrf @method('PATCH')
@@ -54,7 +54,7 @@
                                     </form>
                                 </div>
                             @elseif($order->status === 'pending')
-                                <small>Waiting for a reference or screenshot</small>
+                                <small>Waiting for the player's payment slip</small>
                             @else
                                 <small>{{ $order->processed_at?->format('M d, h:i A') ?: '-' }}</small>
                             @endif

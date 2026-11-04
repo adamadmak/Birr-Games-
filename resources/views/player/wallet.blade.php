@@ -241,7 +241,7 @@
         @endif
         <div class="wallet-alert deposit-resume" data-deposit-resume hidden>
             <strong>{{ __('You have an unfinished deposit') }}</strong>
-            <span>{!! __(':amount to :bank via :agent. Continue to see the account details again and enter your bank reference.', ['amount' => '<b data-resume-amount></b>', 'bank' => '<b data-resume-bank></b>', 'agent' => '<b data-resume-agent></b>']) !!}</span>
+            <span>{!! __(':amount to :bank via :agent. Continue to see the account details again and upload your payment slip.', ['amount' => '<b data-resume-amount></b>', 'bank' => '<b data-resume-bank></b>', 'agent' => '<b data-resume-agent></b>']) !!}</span>
             <div class="deposit-resume-actions"><button type="button" data-deposit-resume-continue>{{ __('Continue') }}</button><button type="button" data-deposit-resume-discard>{{ __('Discard') }}</button></div>
         </div>
         @if($bonusInfo['offer'])
@@ -309,7 +309,7 @@
 
         <dialog class="deposit-flow-dialog" data-deposit-dialog
             @if(session('deposit_submitted')) data-deposit-submitted="1" @endif
-            @if($errors->any() && old('agent_bank_account_id')) data-deposit-error="{{ $errors->first() }}" data-old-account="{{ old('agent_bank_account_id') }}" data-old-amount="{{ old('amount') }}" data-old-reference="{{ old('reference') }}" @endif>
+            @if($errors->any() && old('agent_bank_account_id')) data-deposit-error="{{ $errors->first() }}" data-old-account="{{ old('agent_bank_account_id') }}" data-old-amount="{{ old('amount') }}" @endif>
             <form method="POST" action="{{ route('player.deposits.store') }}" enctype="multipart/form-data" data-deposit-form>
                 @csrf
                 <input type="hidden" name="agent_bank_account_id" data-deposit-account-id>
@@ -363,7 +363,7 @@
                 </section>
 
                 <section class="deposit-flow-step" data-deposit-step="reference">
-                    <header><div><small>{{ __('Final step') }}</small><h2>{{ __('Send Payment') }}</h2><p>{{ __('Transfer the exact amount, then add a screenshot or the bank reference.') }}</p></div><button type="button" data-deposit-close aria-label="{{ __('Close') }}">&times;</button></header>
+                    <header><div><small>{{ __('Final step') }}</small><h2>{{ __('Send Payment') }}</h2><p>{{ __('Transfer the exact amount, then upload a screenshot of the payment slip.') }}</p></div><button type="button" data-deposit-close aria-label="{{ __('Close') }}">&times;</button></header>
                     <div class="deposit-instructions">
                         <span>{{ __('Amount') }}<strong data-confirm-amount></strong><button type="button" class="copy-button" data-copy="" data-copy-amount data-copied-label="{{ __('Copied') }}">{{ __('Copy') }}</button></span>
                         <span>{{ __('Bank') }}<strong data-confirm-bank></strong></span>
@@ -372,11 +372,11 @@
                         <span>{{ __('Agent') }}<strong data-confirm-agent></strong></span>
                     </div>
                     <p class="deposit-flow-error" data-deposit-form-error hidden></p>
-                    <label class="deposit-proof-field">{{ __('Bank reference or confirmation message') }} <span>{{ __('Optional when you add a screenshot.') }}</span><input name="reference" value="{{ old('reference') }}" minlength="3" maxlength="100" placeholder="{{ __('Enter payment reference') }}"></label>
-
-                    <label class="deposit-proof-field">{{ __('Payment screenshot') }} <span>{{ __('Add a screenshot of the transfer, or enter the reference above. One of the two is needed.') }}</span><input type="file" name="proof" accept="image/png,image/jpeg,image/webp" data-deposit-proof></label>
+                    {{-- The slip is how the agent checks the transfer, so it is required and there is no
+                         typed reference. The submit button stays off until a picture is chosen. --}}
+                    <label class="deposit-proof-field deposit-proof-required">{{ __('Payment slip screenshot') }} <span>{{ __('After you transfer the money, upload a screenshot of the payment slip. It is required: your agent checks it before crediting your wallet.') }}</span><input type="file" name="proof" accept="image/png,image/jpeg,image/webp" required data-deposit-proof></label>
                     <img class="deposit-proof-preview" data-deposit-proof-preview alt="{{ __('Your payment screenshot') }}" hidden>
-                    <footer><button type="button" class="deposit-flow-secondary" data-deposit-back-agent>{{ __('Back') }}</button><button type="submit" class="deposit-flow-primary">{{ __('Submit For Approval') }}</button></footer>
+                    <footer><button type="button" class="deposit-flow-secondary" data-deposit-back-agent>{{ __('Back') }}</button><button type="submit" class="deposit-flow-primary" data-deposit-submit>{{ __('Submit For Approval') }}</button></footer>
                     <p class="deposit-flow-hint">{{ __('Your agent confirms the transfer, usually within :minutes minutes, and your wallet is credited then. These details stay on your wallet page until it is confirmed.', ['minutes' => $reviewTimes['deposit_minutes']]) }}</p>
                 </section>
             </form>

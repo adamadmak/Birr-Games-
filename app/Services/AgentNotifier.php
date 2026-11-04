@@ -27,17 +27,16 @@ final class AgentNotifier
     {
         $this->send($order->agent, "<b>💰 New deposit to confirm</b>\n\n"
             .$this->orderLines($order)
-            .(filled($order->reference) ? 'Reference: <code>'.e((string) $order->reference)."</code>\n" : "No reference: check the screenshot.\n")
-            .($withProof ? "📎 The player attached a payment screenshot.\n" : '')
+            .($withProof ? "📎 The player attached the payment slip: check it in the portal.\n" : "The payment slip is not attached yet.\n")
             ."\nCheck the transfer in your account, then approve or reject it in the portal.",
             SiteUrl::route('agent.deposit-orders'));
     }
 
     public function proofAdded(AgentOrder $order): void
     {
-        $this->send($order->agent, "<b>📎 Payment screenshot added</b>\n\n"
+        $this->send($order->agent, "<b>📎 Payment slip added</b>\n\n"
             .$this->orderLines($order)
-            .(filled($order->reference) ? 'Reference: <code>'.e((string) $order->reference).'</code>' : 'No reference: check the screenshot.'),
+            .'Check the slip in the portal, then approve or reject the deposit.',
             SiteUrl::route('agent.deposit-orders'));
     }
 

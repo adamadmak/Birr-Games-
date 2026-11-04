@@ -530,5 +530,12 @@
     "Possible win": "ሊያሸንፉ የሚችሉት",
     "More bets": "ተጨማሪ ውርርዶች",
     "Newer": "አዲሶቹ",
-    "Older": "የቆዩት"
+    "Older": "የቆዩት",
+    "Upload a screenshot of your payment slip to submit the deposit.": "ተቀማጩን ለማስገባት የክፍያ ደረሰኝዎን ቅጽበታዊ ገጽ እይታ ይስቀሉ።",
+    "That picture could not be uploaded. Try again with a smaller screenshot.": "ያ ምስል ሊሰቀል አልቻለም። ትንሽ ቅጽበታዊ ገጽ እይታ ይዘው እንደገና ይሞክሩ።",
+    "That payment slip was already used for another deposit. Upload the slip for this payment.": "ያ የክፍያ ደረሰኝ ለሌላ ተቀማጭ አስቀድሞ ጥቅም ላይ ውሏል። ለዚህ ክፍያ የሚሆነውን ደረሰኝ ይስቀሉ።",
+    "Payment slip screenshot": "የክፍያ ደረሰኝ ቅጽበታዊ ገጽ እይታ",
+    "After you transfer the money, upload a screenshot of the payment slip. It is required: your agent checks it before crediting your wallet.": "ገንዘቡን ካስተላለፉ በኋላ የክፍያ ደረሰኙን ቅጽበታዊ ገጽ እይታ ይስቀሉ። ግዴታ ነው፤ ወኪልዎ ቦርሳዎን ከመሙላቱ በፊት ይፈትሸዋል።",
+    "Transfer the exact amount, then upload a screenshot of the payment slip.": "ትክክለኛውን መጠን ያስተላልፉ፣ ከዚያ የክፍያ ደረሰኙን ቅጽበታዊ ገጽ እይታ ይስቀሉ።",
+    ":amount to :bank via :agent. Continue to see the account details again and upload your payment slip.": ":amount ወደ :bank በ:agent በኩል። የሂሳብ ዝርዝሮቹን እንደገና ለማየት እና የክፍያ ደረሰኝዎን ለመስቀል ይቀጥሉ።"
 }

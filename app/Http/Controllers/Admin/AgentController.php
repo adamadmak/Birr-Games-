@@ -686,7 +686,7 @@ class AgentController
             throw ValidationException::withMessages(['status' => 'This deposit request has already been processed.']);
         }
         if ($validated['status'] === 'success' && (! $order->hasPaymentEvidence() || ! $agent)) {
-            throw ValidationException::withMessages(['status' => 'A bank reference or payment screenshot, and an assigned agent, are required.']);
+            throw ValidationException::withMessages(['status' => 'The payment slip and an assigned agent are required.']);
         }
         if ($validated['status'] === 'success') {
             if (WalletTransaction::query()->where('ledger_key', 'player-deposit-order-'.$order->id)->exists()) {

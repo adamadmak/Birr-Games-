@@ -35,8 +35,14 @@ class DepositProofController
                 ->with('error', __('This deposit has already been handled, so it no longer takes a screenshot.'));
         }
 
+        $raw = (string) file_get_contents($request->file('proof')->getRealPath());
+        if (DepositProof::fingerprintInUse(DepositProofStore::fingerprint($raw), $order->id)) {
+            return redirect()->route('player.wallet', ['tab' => 'deposit'])
+                ->with('error', __('That payment slip was already used for another deposit. Upload the slip for this payment.'));
+        }
+
         try {
-            $store->store($order, $request->file('proof'));
+            $store->storeRaw($order, $raw);
         } catch (InvalidArgumentException $exception) {
             return redirect()->route('player.wallet', ['tab' => 'deposit'])->with('error', $exception->getMessage());
         }

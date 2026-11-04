@@ -53,7 +53,10 @@ function afScreenshot(): UploadedFile
 {
     // A real PNG, 900x1800 like a phone screenshot.
     $image = imagecreatetruecolor(900, 1800);
-    imagefill($image, 0, 0, imagecolorallocate($image, 20, 120, 220));
+    imagefill($image, 0, 0, imagecolorallocate($image, random_int(0, 255), random_int(0, 255), random_int(0, 255)));
+    for ($i = 0; $i < 30; $i++) {
+        imagefilledrectangle($image, random_int(0, 700), random_int(0, 1600), random_int(700, 900), random_int(1600, 1800), imagecolorallocate($image, random_int(0, 255), random_int(0, 255), random_int(0, 255)));
+    }
     ob_start();
     imagepng($image);
     $png = ob_get_clean();
@@ -81,7 +84,7 @@ it('stores a payment screenshot with the deposit, re-encoded and shrunk, and tel
     $account = afAccount($agent, afGateway());
 
     test()->actingAs($player)->post('/player/wallet/deposits', [
-        'amount' => 500, 'agent_bank_account_id' => $account->id, 'reference' => 'FT-PROOF-1', 'proof' => afScreenshot(),
+        'amount' => 500, 'agent_bank_account_id' => $account->id, 'proof' => afScreenshot(),
     ])->assertRedirect('/player/wallet?tab=deposit');
 
     $order = AgentOrder::query()->firstOrFail();
@@ -93,16 +96,16 @@ it('stores a payment screenshot with the deposit, re-encoded and shrunk, and tel
     Http::assertSent(fn ($request) => str_contains($request->url(), '/sendMessage')
         && $request['chat_id'] === '555001'
         && str_contains($request['text'], 'New deposit to confirm')
-        && str_contains($request['text'], 'screenshot'));
+        && str_contains($request['text'], 'payment slip'));
 });
 
-it('lets the player add a screenshot later, and shows it only to the player, the assigned agent and an admin', function () {
+it('lets the player add the slip to an older order, and shows it only to the player, the assigned agent and an admin', function () {
     afBot();
     $player = player(0);
     $agent = afAgent('Bekele');
     $account = afAccount($agent, afGateway());
-    test()->actingAs($player)->post('/player/wallet/deposits', ['amount' => 500, 'agent_bank_account_id' => $account->id, 'reference' => 'FT-LATER-1']);
-    $order = AgentOrder::query()->firstOrFail();
+    // An order made before slips were required: a reference and no slip.
+    $order = AgentOrder::query()->create(['user_id' => $player->id, 'agent_id' => $agent->id, 'payment_gateway_id' => $account->payment_gateway_id, 'type' => 'deposit', 'amount' => 500, 'reference' => 'FT-LATER-1', 'status' => 'pending']);
 
     test()->actingAs($player)->post('/player/wallet/deposits/'.$order->id.'/proof', ['proof' => afScreenshot()])
         ->assertRedirect('/player/wallet?tab=deposit')->assertSessionHas('status');
@@ -116,24 +119,24 @@ it('lets the player add a screenshot later, and shows it only to the player, the
     test()->actingAs(User::factory()->admin()->create())->get('/admin/agent-orders/'.$order->id.'/deposit-proof')->assertOk();
 
     // The agent's list links to it.
-    test()->actingAs($agent, 'agent')->get('/agent/deposit-order')->assertSee('View payment screenshot');
+    test()->actingAs($agent, 'agent')->get('/agent/deposit-order')->assertSee('View payment slip');
 });
 
-it('refuses a file that is not a picture and still keeps the deposit', function () {
+it('refuses a file that is not a picture and creates no deposit', function () {
     $player = player(0);
     $account = afAccount(afAgent('Chala', 10000, null), afGateway());
 
     test()->actingAs($player)->post('/player/wallet/deposits', [
-        'amount' => 500, 'agent_bank_account_id' => $account->id, 'reference' => 'FT-BAD-1',
+        'amount' => 500, 'agent_bank_account_id' => $account->id,
         'proof' => UploadedFile::fake()->create('statement.pdf', 20, 'application/pdf'),
     ])->assertSessionHasErrors('proof');
 
-    // A JPG that is not really an image: the deposit stands, the player is told.
+    // A JPG that is not really an image: refused, and no deposit is left without its slip.
     $fake = UploadedFile::fake()->create('fake.jpg', 10, 'image/jpeg');
     test()->actingAs($player)->post('/player/wallet/deposits', [
-        'amount' => 500, 'agent_bank_account_id' => $account->id, 'reference' => 'FT-BAD-2', 'proof' => $fake,
-    ]);
-    expect(AgentOrder::query()->where('reference', 'FT-BAD-2')->exists())->toBeTrue()
+        'amount' => 500, 'agent_bank_account_id' => $account->id, 'proof' => $fake,
+    ])->assertSessionHasErrors('proof');
+    expect(AgentOrder::query()->count())->toBe(0)
         ->and(DepositProof::available() ? DepositProof::query()->count() : 0)->toBe(0);
 });
 
@@ -190,15 +193,15 @@ it('refuses a deposit approval that would take the agent below the minimum float
     $player = player(0);
 
     // 3000 - 800 = 2200: allowed, and it crosses the 2500 warning line.
-    test()->actingAs($player)->post('/player/wallet/deposits', ['amount' => 800, 'agent_bank_account_id' => $account->id, 'reference' => 'FT-FLOAT-1']);
-    $first = AgentOrder::query()->where('reference', 'FT-FLOAT-1')->firstOrFail();
+    test()->actingAs($player)->post('/player/wallet/deposits', ['amount' => 800, 'agent_bank_account_id' => $account->id, 'proof' => afScreenshot()]);
+    $first = AgentOrder::query()->orderBy('id')->firstOrFail();
     test()->actingAs($agent, 'agent')->patch('/agent/deposit-order/'.$first->id, ['status' => 'success'])->assertSessionHasNoErrors();
     expect((float) $agent->fresh()->balance)->toBe(2200.0);
     Http::assertSent(fn ($request) => ($request['chat_id'] ?? null) === '555300' && str_contains($request['text'], 'float is running low'));
 
     // 2200 - 1500 = 700, below the 1000 minimum: refused, nothing moves.
-    test()->actingAs($player)->post('/player/wallet/deposits', ['amount' => 1500, 'agent_bank_account_id' => $account->id, 'reference' => 'FT-FLOAT-2']);
-    $second = AgentOrder::query()->where('reference', 'FT-FLOAT-2')->firstOrFail();
+    test()->actingAs($player)->post('/player/wallet/deposits', ['amount' => 1500, 'agent_bank_account_id' => $account->id, 'proof' => afScreenshot()]);
+    $second = AgentOrder::query()->orderByDesc('id')->firstOrFail();
     test()->actingAs($agent, 'agent')->patch('/agent/deposit-order/'.$second->id, ['status' => 'success'])->assertSessionHasErrors('status');
     expect((float) $agent->fresh()->balance)->toBe(2200.0)
         ->and($second->fresh()->status)->toBe('pending')
@@ -214,7 +217,7 @@ it('applies the same floor when an administrator approves on the agent\'s behalf
     $agent = afAgent('Iman', 1500, null);
     $account = afAccount($agent, afGateway());
     $player = player(0);
-    test()->actingAs($player)->post('/player/wallet/deposits', ['amount' => 800, 'agent_bank_account_id' => $account->id, 'reference' => 'FT-ADMIN-1']);
+    test()->actingAs($player)->post('/player/wallet/deposits', ['amount' => 800, 'agent_bank_account_id' => $account->id, 'proof' => afScreenshot()]);
     $order = AgentOrder::query()->firstOrFail();
 
     test()->actingAs(User::factory()->admin()->create())->from('/admin/agent-orders')
@@ -229,7 +232,7 @@ it('turns the floor off at zero', function () {
     $agent = afAgent('Jemal', 800, null);
     $account = afAccount($agent, afGateway());
     $player = player(0);
-    test()->actingAs($player)->post('/player/wallet/deposits', ['amount' => 800, 'agent_bank_account_id' => $account->id, 'reference' => 'FT-ZERO-1']);
+    test()->actingAs($player)->post('/player/wallet/deposits', ['amount' => 800, 'agent_bank_account_id' => $account->id, 'proof' => afScreenshot()]);
     $order = AgentOrder::query()->firstOrFail();
 
     test()->actingAs($agent, 'agent')->patch('/agent/deposit-order/'.$order->id, ['status' => 'success'])->assertSessionHasNoErrors();
@@ -250,7 +253,7 @@ it('lets an administrator set the float levels and the public site address', fun
 
 /* ---------------- Reference or screenshot ---------------- */
 
-it('takes a deposit with a screenshot and no reference, and lets the agent approve it', function () {
+it('takes a deposit with a slip and no reference, and lets the agent approve it', function () {
     afBot();
     $player = player(0);
     $agent = afAgent('Abel');
@@ -263,10 +266,10 @@ it('takes a deposit with a screenshot and no reference, and lets the agent appro
     $order = AgentOrder::query()->firstOrFail();
     expect($order->reference)->toBeNull()->and($order->hasPaymentEvidence())->toBeTrue();
     Http::assertSent(fn ($request) => str_contains($request->url(), '/sendMessage')
-        && str_contains($request['text'], 'No reference: check the screenshot'));
+        && str_contains($request['text'], 'payment slip'));
 
     test()->actingAs($agent, 'agent')->get(route('agent.deposit-orders'))->assertOk()
-        ->assertSee('Screenshot only')
+        ->assertSee('View payment slip')
         ->assertSee(route('agent.deposit-orders.process', $order), false);
 
     test()->actingAs($agent->fresh(), 'agent')
@@ -276,12 +279,12 @@ it('takes a deposit with a screenshot and no reference, and lets the agent appro
         ->and((float) $player->fresh()->credits)->toBe(500.0);
 });
 
-it('still needs one of the two: no reference and no screenshot is refused', function () {
+it('needs the slip: a deposit without one is refused', function () {
     $player = player(0);
     $account = afAccount(afAgent('Abel'), afGateway());
 
     test()->actingAs($player)->post('/player/wallet/deposits', ['amount' => 500, 'agent_bank_account_id' => $account->id])
-        ->assertSessionHasErrors('reference');
+        ->assertSessionHasErrors('proof');
     expect(AgentOrder::query()->count())->toBe(0);
 });
 

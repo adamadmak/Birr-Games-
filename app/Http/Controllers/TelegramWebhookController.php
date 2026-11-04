@@ -159,31 +159,47 @@ class TelegramWebhookController
                             .'Bank: '.e($order->gateway?->name ?: 'Agent bank')."\n"
                             .'Account Number: '.e($order->account_number)."\n"
                             .'Account Name: '.e($order->account_name)."\n\n"
-                            .'Please send the amount to the account above, then enter the bank reference number or confirmation message.',
+                            .'Please send the amount to the account above, then send a <b>photo (screenshot) of your payment slip</b> here. The slip is required: your agent checks it before your wallet is credited.',
                         [],
-                        $telegram->cancelKeyboard('Enter bank reference')
+                        $telegram->cancelKeyboard('Send the payment slip photo')
                     );
                 }
             } elseif ($subscriber->pending_action === 'deposit_reference') {
-                try {
-                    $order = $deposits->submitReference($subscriber, $text);
-                } catch (\RuntimeException $exception) {
+                $fileId = $this->slipFileId($message);
+
+                if ($fileId === null) {
+                    // A typed reference is no longer accepted: the slip is what the agent checks.
                     $telegram->sendText(
                         $subscriber->chat_id,
-                        e($exception->getMessage()),
+                        'Please send a <b>photo (screenshot) of your payment slip</b>. It is required to submit the deposit.',
                         [],
-                        $telegram->cancelKeyboard('Enter bank reference')
+                        $telegram->cancelKeyboard('Send the payment slip photo')
                     );
 
                     return response()->json(['ok' => true]);
                 }
 
+                try {
+                    $order = $deposits->submitProof($subscriber, $telegram->downloadFile($fileId));
+                } catch (\RuntimeException $exception) {
+                    $telegram->sendText(
+                        $subscriber->chat_id,
+                        e($exception->getMessage()),
+                        [],
+                        $telegram->cancelKeyboard('Send the payment slip photo')
+                    );
+
+                    return response()->json(['ok' => true]);
+                }
+
+                app(\App\Services\AgentNotifier::class)->depositSubmitted($order->load(['agent', 'user', 'gateway']), true);
+
                 $telegram->sendText(
                     $subscriber->chat_id,
                     "<b>Deposit submitted for approval.</b>\n\n"
-                        .'Reference: '.e($order->reference)."\n"
                         .'Amount: '.$this->birr($order->amount)."\n"
-                        .'Agent: '.e($order->agent?->nickname ?: 'Assigned agent')."\n\n"
+                        .'Agent: '.e($order->agent?->nickname ?: 'Assigned agent')."\n"
+                        ."Payment slip: received\n\n"
                         .'Your wallet will be credited after the agent confirms the payment, usually within '
                         .app(\App\Services\FinancialRuleService::class)->depositReviewMinutes().' minutes.',
                     [],
@@ -326,6 +342,29 @@ class TelegramWebhookController
         return response()->json(['ok' => true]);
     }
 
+    /**
+     * The file_id of the picture in a message: the largest size of a photo, or an
+     * image sent as a file. Anything else (text, a PDF, a sticker) is not a slip.
+     */
+    private function slipFileId(?array $message): ?string
+    {
+        $photos = data_get($message, 'photo');
+        if (is_array($photos) && $photos !== []) {
+            $largest = end($photos);
+            $id = (string) data_get($largest, 'file_id', '');
+
+            return $id !== '' ? $id : null;
+        }
+
+        $mime = strtolower((string) data_get($message, 'document.mime_type', ''));
+        if (in_array($mime, ['image/jpeg', 'image/png', 'image/webp'], true)) {
+            $id = (string) data_get($message, 'document.file_id', '');
+
+            return $id !== '' ? $id : null;
+        }
+
+        return null;
+    }
     /**
      * Ask for the contact card and park the conversation until it arrives. Nothing
      * else can happen first, so a member who already registered on the website is

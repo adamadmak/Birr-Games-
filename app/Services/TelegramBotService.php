@@ -416,6 +416,43 @@ class TelegramBotService
         }
     }
 
+    /**
+     * Download a file a player sent the bot (the photo of a payment slip).
+     *
+     * Telegram hands out a file_path for a file_id, and the bytes live on one fixed
+     * host, so nothing a player writes ever chooses where this fetches from. The
+     * size is checked twice: from Telegram's own figure before downloading, and from
+     * what actually arrived.
+     */
+    public function downloadFile(string $fileId, int $maxBytes = 10485760): string
+    {
+        if ($fileId === '' || strlen($fileId) > 256) {
+            throw new RuntimeException('That file could not be read.');
+        }
+
+        $info = $this->post('getFile', ['file_id' => $fileId], true, 10)->json('result');
+        $path = (string) data_get($info, 'file_path', '');
+
+        if ($path === '' || str_contains($path, '..') || preg_match('#^[A-Za-z0-9_\-./]+$#', $path) !== 1) {
+            throw new RuntimeException('That file could not be read.');
+        }
+        if ((int) data_get($info, 'file_size', 0) > $maxBytes) {
+            throw new RuntimeException('That picture is larger than 10 MB. Send a screenshot instead of a photo.');
+        }
+
+        try {
+            $response = $this->http()->timeout(20)->get('https://api.telegram.org/file/bot'.$this->botToken().'/'.$path);
+        } catch (ConnectionException) {
+            throw new RuntimeException('Telegram could not be reached to fetch the picture. Send it again.');
+        }
+
+        $body = $response->successful() ? $response->body() : '';
+        if ($body === '' || strlen($body) > $maxBytes) {
+            throw new RuntimeException('That picture could not be downloaded. Send it again.');
+        }
+
+        return $body;
+    }
     public function deleteMessage(int|string $chatId, int $messageId): bool
     {
         try {

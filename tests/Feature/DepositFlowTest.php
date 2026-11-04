@@ -13,6 +13,19 @@ use App\Models\User;
  * refused.
  */
 
+/** A picture that is different on every call, so each deposit has its own slip. */
+function depositSlip(): \Illuminate\Http\UploadedFile
+{
+    $image = imagecreatetruecolor(400, 800);
+    imagefill($image, 0, 0, imagecolorallocate($image, random_int(0, 255), random_int(0, 255), random_int(0, 255)));
+    imagefilledrectangle($image, random_int(0, 200), random_int(0, 400), random_int(200, 400), random_int(400, 800), imagecolorallocate($image, random_int(0, 255), random_int(0, 255), random_int(0, 255)));
+    $path = tempnam(sys_get_temp_dir(), 'slip').'.png';
+    imagepng($image, $path);
+    imagedestroy($image);
+
+    return new \Illuminate\Http\UploadedFile($path, 'slip.png', 'image/png', null, true);
+}
+
 function depositAccount(): AgentBankAccount
 {
     // The migrations seed the real banks, so this one is a test bank of its own.
@@ -30,7 +43,7 @@ it('creates a pending deposit and keeps the account details on the wallet page',
     test()->actingAs($user)->post('/player/wallet/deposits', [
         'amount' => 500,
         'agent_bank_account_id' => $account->id,
-        'reference' => 'FT24123456',
+        'proof' => depositSlip(),
     ])->assertRedirect('/player/wallet?tab=deposit')
         ->assertSessionHas('deposit_submitted', true)
         ->assertSessionHas('status', fn ($status) => str_contains($status, '20 minutes'));
@@ -45,32 +58,13 @@ it('creates a pending deposit and keeps the account details on the wallet page',
     $page = test()->actingAs($user)->get('/player/wallet?tab=deposit')->assertOk();
     $page->assertSee('1000123456789')
         ->assertSee('data-copy="1000123456789"', false)
-        ->assertSee('FT24123456')
         ->assertSee('20 minutes');
-});
-
-it('refuses a bank reference that was already submitted and hands the dialog what it needs to reopen', function () {
-    $user = player(0);
-    $account = depositAccount();
-    $payload = ['amount' => 500, 'agent_bank_account_id' => $account->id, 'reference' => 'FT24123456'];
-
-    test()->actingAs($user)->post('/player/wallet/deposits', $payload);
-    test()->actingAs($user)->from('/player/wallet?tab=deposit')->post('/player/wallet/deposits', $payload + ['idempotency_key' => (string) \Illuminate\Support\Str::uuid()])
-        ->assertRedirect('/player/wallet?tab=deposit')
-        ->assertSessionHasErrors('reference');
-
-    expect(AgentOrder::query()->count())->toBe(1);
-
-    $page = test()->actingAs($user)->get('/player/wallet?tab=deposit')->assertOk();
-    $page->assertSee('data-deposit-error=', false)
-        ->assertSee('data-old-account="'.$account->id.'"', false)
-        ->assertSee('data-old-reference="FT24123456"', false);
 });
 
 it('lets the player cancel a pending deposit', function () {
     $user = player(0);
     $account = depositAccount();
-    test()->actingAs($user)->post('/player/wallet/deposits', ['amount' => 500, 'agent_bank_account_id' => $account->id, 'reference' => 'FT1']);
+    test()->actingAs($user)->post('/player/wallet/deposits', ['amount' => 500, 'agent_bank_account_id' => $account->id, 'proof' => depositSlip()]);
     $order = AgentOrder::query()->first();
 
     test()->actingAs($user)->patch('/player/wallet/deposits/'.$order->id.'/cancel')->assertRedirect();
