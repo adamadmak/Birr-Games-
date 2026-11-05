@@ -24,6 +24,8 @@ class EnsureUserIsAdmin
             str_starts_with($routeName, 'admin.operations.') => 'operations.view',
             str_starts_with($routeName, 'admin.administrators.') => 'administrators.manage',
             $routeName === 'admin.members.deposit' => 'members.deposit',
+            // Puts money in a player's wallet, so it takes the same permission as a manual deposit.
+            $routeName === 'admin.sports.tickets.credit-win' => 'members.deposit',
             // Imports can create members with balances: a super-administrator's job.
             $routeName === 'admin.members.import' => 'members.import',
             $routeName === 'admin.members.password' => 'members.credentials',

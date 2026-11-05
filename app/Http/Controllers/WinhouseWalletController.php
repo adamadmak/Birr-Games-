@@ -8,6 +8,7 @@ use App\Models\WinhouseTransaction;
 use App\Services\Wallet\InsufficientFunds;
 use App\Services\Wallet\LedgerEntry;
 use App\Services\Wallet\PlayerWallet;
+use App\Services\WinhouseSettlement;
 use App\Support\Winhouse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -34,6 +35,7 @@ class WinhouseWalletController
 {
     public function __construct(
         private readonly PlayerWallet $wallet,
+        private readonly WinhouseSettlement $settlement,
     ) {
     }
 
@@ -178,22 +180,45 @@ class WinhouseWalletController
             ]);
         }
 
-        $session = $this->validSession($user, (string) ($payload['session'] ?? ''));
-        if (!$session) {
-            return response()->json(['status' => 'error', 'error' => 'The book session is invalid or expired.'], 403);
-        }
-
         $amount = abs($delta);
         // A sportsbook ticket is the round: its bet, win and void all name it.
         $ticketRef = trim((string) ($payload['ticket_id'] ?? ''));
+
+        /*
+         * A bet is the player acting, so it needs their open book session. A win
+         * or a void is the book settling money we already hold a stake for, and it
+         * arrives when the match ends — hours or days later, with nobody on the
+         * site. Refusing it for want of a session meant a stake that was taken but
+         * a win that never was. What authorises a payout is WinHouse's signature
+         * (checked above) plus a stake recorded on this ticket for this player.
+         */
+        $session = $this->validSession($user, (string) ($payload['session'] ?? ''));
+        $stake = null;
+        if (! $session) {
+            $stake = $delta > 0 && $ticketRef !== '' ? $this->settlement->betFor($user->id, $ticketRef) : null;
+            if (! $stake) {
+                return response()->json(['status' => 'error', 'error' => 'The book session is invalid or expired.'], 403);
+            }
+        }
+
+        // An administrator may already have credited this ticket's win by hand. The
+        // book's own callback then arriving must not pay it a second time: answer it
+        // as applied, with the balance as it stands.
+        if ($action === 'win' && $ticketRef !== '' && $this->settlement->manualCreditExists($ticketRef)) {
+            return response()->json([
+                'status' => 'ok',
+                'balance' => $this->formatAmount($user->credits),
+                'duplicate' => true,
+            ]);
+        }
         $roundRef = $ticketRef !== '' ? 'ticket:'.$ticketRef : '';
         $currency = Winhouse::currency();
         $entry = new LedgerEntry(
             method: 'winhouse',
             reason: 'Sportsbook '.$action,
             key: 'winhouse-'.$action.'-'.$transactionId,
-            sourceType: 'winhouse_session',
-            sourceId: $session->id,
+            sourceType: $session ? 'winhouse_session' : 'winhouse_transaction',
+            sourceId: $session ? $session->id : $stake->id,
             metadata: [
                 'provider_transaction_id' => $transactionId,
                 'ticket_id' => $payload['ticket_id'] ?? null,
@@ -218,7 +243,7 @@ class WinhouseWalletController
             'action' => $action,
             'user_id' => $user->id,
             'ticket_id' => $payload['ticket_id'] ?? null,
-            'provider_session_id' => $session->external_session_id,
+            'provider_session_id' => $session?->external_session_id ?: (trim((string) ($payload['session'] ?? '')) ?: null),
             'amount' => $amount,
             'currency' => $currency,
             'response_balance' => $user->credits,
@@ -227,10 +252,12 @@ class WinhouseWalletController
                 'callback' => $payload,
                 'withdrawable_debit' => $move->withdrawableDebit,
                 'bonus_kept' => $move->bonusKept,
+                // Settled with no open session: a win or void that arrived after the player left.
+                'without_session' => ! $session,
             ],
         ]);
 
-        $session->update(['last_activity_at' => now()]);
+        $session?->update(['last_activity_at' => now()]);
 
         return response()->json(['status' => 'ok', 'balance' => $this->formatAmount($user->credits)]);
     }

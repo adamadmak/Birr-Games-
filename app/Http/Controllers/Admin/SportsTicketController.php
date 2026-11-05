@@ -4,11 +4,13 @@ namespace App\Http\Controllers\Admin;
 
 use App\Models\User;
 use App\Models\WinhouseTransaction;
+use App\Services\WinhouseSettlement;
 use App\Services\WinhouseTicketsClient;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Schema;
+use RuntimeException;
 use Illuminate\View\View;
 
 /**
@@ -21,7 +23,7 @@ use Illuminate\View\View;
  */
 class SportsTicketController
 {
-    public function __construct(private readonly WinhouseTicketsClient $client)
+    public function __construct(private readonly WinhouseTicketsClient $client, private readonly WinhouseSettlement $settlement)
     {
     }
 
@@ -88,11 +90,18 @@ class SportsTicketController
             ->get(['id', 'name', 'phone'])
             ->keyBy('id');
 
+        // What our wallet credited, next to what WinHouse says it paid: the two can differ.
+        $credited = $this->settlement->creditedFor($tickets->pluck('id')->all());
+        $uncredited = $tickets->filter(fn ($t) => WinhouseSettlement::standing((float) $t['paid'], (float) ($credited[$t['id']] ?? 0)) === 'missing')->count();
+
         return view('admin.sports.tickets', [
             'result' => $result,
             'tickets' => $tickets,
             'local' => $local,
             'users' => $users,
+            'credited' => $credited,
+            'uncredited' => $uncredited,
+            'canCredit' => (bool) $request->user()?->hasAdminPermission('members.deposit'),
             'ticketSearch' => $ticketSearch,
             'phone' => $phone,
             'status' => $status,
@@ -106,6 +115,36 @@ class SportsTicketController
         ]);
     }
 
+    /**
+     * Credit a winning ticket whose win never reached the wallet.
+     *
+     * The amount is what WinHouse report as paid, read here from their API: the
+     * form carries only the ticket number. Everything else is checked in
+     * WinhouseSettlement::creditWin(), which pays once per ticket.
+     */
+    public function creditWin(Request $request, string $ticket): \Illuminate\Http\RedirectResponse
+    {
+        $data = $this->client->ticket($ticket);
+
+        if ($data === null) {
+            return back()->withErrors(['credit' => 'WinHouse could not be reached, or it does not know that ticket, so nothing was credited.']);
+        }
+
+        try {
+            $row = $this->settlement->creditWin($request->user(), $data);
+        } catch (RuntimeException $exception) {
+            return back()->withErrors(['credit' => $exception->getMessage()]);
+        }
+
+        $player = User::query()->find($row->user_id, ['id', 'name']);
+
+        return back()->with('admin_status', sprintf(
+            'Credited %s to %s for ticket %s. The wallet now holds the win; it will not be paid again if WinHouse send it later.',
+            \App\Support\Money::format((float) $row->amount, 2),
+            $player?->name ?: 'the player',
+            $ticket
+        ));
+    }
     /** The receipt. A standalone page sized for an 80 mm roll; ?auto=1 opens the print dialog. */
     public function print(Request $request, string $ticket): View
     {

@@ -25,6 +25,13 @@
     </div>
 @endunless
 
+@if($uncredited > 0)
+    <div class="configuration-form-feedback sports-ticket-notice">
+        <strong>{{ $uncredited }} winning {{ \Illuminate\Support\Str::plural('ticket', $uncredited) }} on this page {{ $uncredited === 1 ? 'was' : 'were' }} paid by WinHouse but not credited to the player's wallet.</strong>
+        <span>They are marked below. @if($canCredit)Use the credit button on a row to pay it once; if WinHouse sends the same win later, the wallet will not pay it twice.@else An administrator with the deposit permission can credit them.@endif</span>
+    </div>
+@endif
+
 <form class="casino-transaction-filters" method="GET">
     <label class="casino-search-box"><i class="fa-solid fa-ticket"></i><input type="search" name="ticket" value="{{ $ticketSearch }}" placeholder="Ticket number..."></label>
     <label class="casino-search-box"><i class="fa-solid fa-phone"></i><input type="search" name="phone" value="{{ $phone }}" placeholder="Player phone or name..."></label>
@@ -49,6 +56,8 @@
                     $stake = $ticket['stake'] > 0 ? $ticket['stake'] : ($wallet->stake ?? 0);
                     $paid = $ticket['paid'] > 0 ? $ticket['paid'] : ($wallet->paid ?? 0);
                     $shown = $ticket['status'] !== 'open' ? $ticket['status'] : ($wallet->status ?? 'open');
+                    // What WinHouse says it paid, against what this wallet actually credited.
+                    $standing = \App\Services\WinhouseSettlement::standing((float) $ticket['paid'], (float) ($credited[$ticket['id']] ?? 0));
                 @endphp
                 <tr>
                     <td><code class="sports-ticket-code">{{ $ticket['id'] }}</code>@if($ticket['type'] !== '')<small>{{ ucfirst($ticket['type']) }}</small>@endif</td>
@@ -85,9 +94,15 @@
                     <td>
                         {{ $ticket['possible_win'] > 0 ? \App\Support\Money::format($ticket['possible_win'], 2) : '—' }}
                         @if($paid > 0)<small>Paid {{ \App\Support\Money::format($paid, 2) }}</small>@endif
+                        @if($standing === 'credited')<small class="sports-credit is-ok"><i class="fa-solid fa-circle-check"></i> Credited to wallet</small>
+                        @elseif($standing === 'partial')<small class="sports-credit is-warn"><i class="fa-solid fa-triangle-exclamation"></i> Only {{ \App\Support\Money::format((float) ($credited[$ticket['id']] ?? 0), 2) }} credited</small>
+                        @elseif($standing === 'missing')<small class="sports-credit is-bad"><i class="fa-solid fa-circle-exclamation"></i> Not credited to the wallet</small>@endif
                     </td>
                     <td><span class="sports-ticket-status {{ $statusClass($shown) }}">{{ ucfirst(str_replace('_', ' ', $shown)) }}</span></td>
                     <td class="sports-ticket-actions">
+                        @if($standing === 'missing' && $canCredit && $shown === 'won' && $user)
+                            <form method="POST" action="{{ route('admin.sports.tickets.credit-win', $ticket['id']) }}" data-confirm="Credit {{ \App\Support\Money::format($paid, 2) }} to {{ $user->name }} for this winning ticket? It is paid once and cannot be undone.">@csrf<button type="submit" class="casino-page-button is-credit" title="Credit this win to the wallet"><i class="fa-solid fa-hand-holding-dollar"></i></button></form>
+                        @endif
                         <a class="casino-page-button" href="{{ route('admin.sports.tickets.print', ['ticket' => $ticket['id'], 'auto' => 1]) }}" target="_blank" rel="noopener" title="Print receipt"><i class="fa-solid fa-print"></i></a>
                         <a class="casino-page-button" href="{{ route('admin.sports.tickets.print', ['ticket' => $ticket['id']]) }}" target="_blank" rel="noopener" title="Open receipt"><i class="fa-regular fa-eye"></i></a>
                     </td>

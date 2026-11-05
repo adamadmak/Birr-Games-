@@ -2186,3 +2186,11 @@ a.metric-card:focus-visible, a.cash-card:focus-visible {
 /* The sports band preview keeps the band's own 1600×260 shape. */
 .hero-banner-preview-band { aspect-ratio: 6 / 1; }
 .hero-banner-slot.full { grid-column: 1 / -1; }
+
+/* Sportsbook tickets: what the wallet credited, next to what WinHouse says it paid. */
+.sports-credit{display:inline-flex;align-items:center;gap:5px;margin-top:3px;font-size:10.5px;font-weight:700}
+.sports-credit.is-ok{color:var(--success)}
+.sports-credit.is-warn{color:var(--warn)}
+.sports-credit.is-bad{color:var(--danger)}
+.sports-ticket-actions form{display:inline;margin:0}
+.casino-page-button.is-credit{color:var(--danger);border-color:var(--danger);cursor:pointer}

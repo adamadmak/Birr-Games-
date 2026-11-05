@@ -270,6 +270,8 @@ Route::prefix('admin')->name('admin.')->middleware(['auth', 'admin', 'audit.admi
     // Sportsbook tickets from WinHouse, with a printable receipt (SportsTicketController).
     Route::get('/sports/tickets', [AdminSportsTicketController::class, 'index'])->name('sports.tickets');
     Route::get('/sports/tickets/{ticket}/print', [AdminSportsTicketController::class, 'print'])->where('ticket', '[A-Za-z0-9_.:\-]{1,80}')->name('sports.tickets.print');
+    // Pays a win WinHouse settled but the wallet never received. Once per ticket; needs the deposit permission.
+    Route::post('/sports/tickets/{ticket}/credit-win', [AdminSportsTicketController::class, 'creditWin'])->where('ticket', '[A-Za-z0-9_.:\-]{1,80}')->middleware('throttle:20,1,admin-credit-win')->name('sports.tickets.credit-win');
     Route::get('/payment-gateways', [AdminPaymentGatewayController::class, 'index'])->name('payment-gateways.index');
     Route::post('/payment-gateways', [AdminPaymentGatewayController::class, 'store'])->name('payment-gateways.store');
     Route::patch('/payment-gateways/{gateway}/toggle', [AdminPaymentGatewayController::class, 'toggle'])->name('payment-gateways.toggle');

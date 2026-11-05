@@ -144,6 +144,26 @@ System), so the bonus and sticky-bonus code check that their tables exist and
 fall back to the old behaviour, and a failure inside them is reported but never
 fails the deposit, bet or payout.
 
+## Sportsbook wins do not need a session
+
+`WinhouseWalletController` accepts a `bet` only with the player's open book session,
+because a bet is the player acting. A `win` or `void` is the book settling a stake we
+already hold, and it arrives when the match ends, often the next day with nobody on the
+site, so it is accepted without a session when WinHouse's signature is valid and a stake
+is on record for that ticket and that player (`WinhouseSettlement::betFor()`). Refusing a
+win for want of a session was a stake taken and a win never credited; do not put the
+session check back on that path.
+
+WinHouse's ticket list says what THEY paid. What the wallet credited is the `win` rows in
+`winhouse_transactions` (`WinhouseSettlement::creditedFor()`), and Admin → Bet Tickets
+shows both and flags a ticket where they differ. A ticket paid at WinHouse but never
+credited is put right with the credit button (`WinhouseSettlement::creditWin()`): the
+amount is WinHouse's reported payout, never typed in, it needs the `members.deposit`
+permission, and it pays once per ticket. It writes a `manual:<ticket>` win row, so a late
+callback for the same ticket is answered as applied and not paid again. Never credit a win
+through an agent's Direct Deposit: that spends the agent's float, has no ticket on it, and
+earns the deposit bonus.
+
 ## Telegram: connecting a website account
 
 `App\Services\TelegramAccountLinker` connects a signed-in website account to a
