@@ -13,7 +13,7 @@ use Illuminate\View\View;
 
 class SettingController
 {
-    private const TABS = ['promotion', 'company', 'contact', 'system', 'frontend', 'agent', 'bonus', 'security'];
+    private const TABS = ['promotion', 'company', 'contact', 'system', 'frontend', 'agent', 'bonus', 'cashback', 'security'];
 
     /** Write-only fields: a blank box means "keep what is stored", never "erase". */
     public const SECRETS = ['qtech_pass_key', 'qtech_pass_key_staging', 'qtech_api_password', 'turnstile_secret_key', 'mail_password', 'winhouse_api_key', 'winhouse_callback_token', 'bigbang_api_key', 'bigbang_callback_token', 'bigbang_sync_token'];
@@ -52,6 +52,7 @@ class SettingController
             'hero' => $tab === 'frontend' ? $this->heroState() : null,
             'security' => $tab === 'security' ? $this->securityState() : null,
             'bonus' => $tab === 'bonus' ? $this->bonusState() : null,
+            'cashback' => $tab === 'cashback' ? $this->cashbackState() : null,
             'qtechApi' => [
                 'base_url' => \App\Support\Qtech::apiBaseUrl(),
                 'username' => \App\Support\Qtech::apiUsername(),
@@ -291,6 +292,61 @@ class SettingController
         return $state;
     }
 
+    /**
+     * What the Sports Cashback tab shows: whether the table exists, unused
+     * cashback held by players, today/month totals, and the latest 25 grants.
+     */
+    private function cashbackState(): array
+    {
+        $service = app(\App\Services\SportsCashbackService::class);
+        $ready = \App\Services\SportsCashbackService::tablesReady();
+        $state = [
+            'ready' => $ready,
+            'outstanding' => 0.0,
+            'today' => 0.0,
+            'month' => 0.0,
+            'month_count' => 0,
+            'period' => $service->lastCompletedPeriod(),
+            'grants' => collect(),
+        ];
+
+        if (! $ready) {
+            return $state;
+        }
+
+        try {
+            $grants = \App\Models\SportsCashbackGrant::query();
+            $state['outstanding'] = (float) (clone $grants)->active()->selectRaw('COALESCE(SUM(amount - forfeited), 0) AS total')->value('total');
+            $state['today'] = (float) (clone $grants)->where('created_at', '>=', now()->startOfDay())->sum('amount');
+            $state['month'] = (float) (clone $grants)->where('created_at', '>=', now()->startOfMonth())->sum('amount');
+            $state['month_count'] = (clone $grants)->where('created_at', '>=', now()->startOfMonth())->count();
+            $state['grants'] = \App\Models\SportsCashbackGrant::query()->with('user:id,name,username,phone')->latest('id')->limit(25)->get();
+        } catch (\Throwable) {
+            $state['ready'] = false;
+        }
+
+        return $state;
+    }
+
+    /** Trigger one manual payout pass for the last completed cashback period. */
+    public function runSportsCashback(\App\Services\SportsCashbackService $cashback): RedirectResponse
+    {
+        if (! \App\Services\SportsCashbackService::tablesReady()) {
+            return back()->withErrors(['cashback' => 'Apply the waiting schema updates on the System tab first.']);
+        }
+        if (! $cashback->enabled()) {
+            return back()->withErrors(['cashback' => 'Turn sportsbook cashback on and save before running a payout.']);
+        }
+
+        $result = $cashback->runAutoPayout(limit: 50, budgetSeconds: 25.0, force: true);
+
+        return redirect()
+            ->route('admin.settings.index', ['tab' => 'cashback'])
+            ->with('admin_status', $result['paid'] === 0
+                ? sprintf('Checked %d player(s) for the last completed period — no new cashback was due.', $result['checked'])
+                : sprintf('Paid %s ETB in sportsbook cashback to %d player(s) (checked %d).', number_format($result['total'], 2), $result['paid'], $result['checked']));
+    }
+
     /** Send a message to the signed-in administrator with the SMTP account from the Security tab. */
     public function testMail(Request $request): RedirectResponse
     {
@@ -413,6 +469,11 @@ class SettingController
             // Unticked boxes are absent from the request and must be saved as off.
             $validated['deposit_bonus_enabled'] = $request->boolean('deposit_bonus_enabled');
             $validated['deposit_bonus_forfeit_on_withdrawal'] = $request->boolean('deposit_bonus_forfeit_on_withdrawal');
+        }
+
+        if ($section === 'cashback') {
+            $validated['sports_cashback_enabled'] = $request->boolean('sports_cashback_enabled');
+            $validated['sports_cashback_auto_payout'] = $request->boolean('sports_cashback_auto_payout');
         }
 
         if ($section === 'security') {
@@ -572,6 +633,16 @@ class SettingController
                 'deposit_bonus_valid_days' => ['required', 'integer', 'min:0', 'max:365'],
                 'deposit_bonus_daily_budget' => ['required', 'numeric', 'min:0', 'max:1000000000'],
                 'deposit_bonus_forfeit_on_withdrawal' => ['nullable', 'boolean'],
+            ],
+            'cashback' => [
+                'sports_cashback_enabled' => ['nullable', 'boolean'],
+                'sports_cashback_period' => ['required', Rule::in(['daily', 'weekly'])],
+                'sports_cashback_percent' => ['required', 'numeric', 'min:1', 'max:50'],
+                'sports_cashback_min_loss' => ['required', 'numeric', 'min:0', 'max:10000000'],
+                'sports_cashback_max_amount' => ['required', 'numeric', 'min:0', 'max:10000000'],
+                'sports_cashback_daily_budget' => ['required', 'numeric', 'min:0', 'max:1000000000'],
+                'sports_cashback_valid_days' => ['required', 'integer', 'min:0', 'max:365'],
+                'sports_cashback_auto_payout' => ['nullable', 'boolean'],
             ],
             'agent' => [
                 'agent_commission_amount' => ['required', 'numeric', 'min:0', 'max:1000000'],

@@ -4,11 +4,13 @@ namespace App\Http\Controllers\Admin;
 
 use App\Models\Game;
 use App\Models\GameRound;
+use App\Models\User;
 use App\Models\WalletTransaction;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 
 class CasinoReportController
@@ -43,19 +45,7 @@ class CasinoReportController
 
         $rows = collect();
         if ($tab !== 'summary') {
-            $rounds = GameRound::query()
-                ->with('user:id,name,first_name,last_name,phone,username')
-                ->whereBetween('created_at', [$from, $to])
-                ->get();
-            $rollbacksByRound = WalletTransaction::query()
-                ->where('type', 'rollback')
-                ->where('status', 'success')
-                ->where('source_type', 'game_round')
-                ->whereBetween('created_at', [$from, $to])
-                ->selectRaw('source_id, SUM(ABS(amount)) AS total')
-                ->groupBy('source_id')
-                ->pluck('total', 'source_id');
-            $rows = $this->aggregate($rounds, $rollbacksByRound, $gameNames, $tab);
+            $rows = $this->aggregateSql($from, $to, $gameNames, $tab);
             $rows = $this->filterRows($rows, $request, $search, $tab);
             $rows = $this->sortRows($rows, $request);
         }
@@ -95,40 +85,99 @@ class CasinoReportController
         };
     }
 
-    private function aggregate(Collection $rounds, Collection $rollbacks, Collection $games, string $tab): Collection
+    /**
+     * Aggregate game_rounds in SQL instead of hydrating every round row (and its
+     * JSON result column) into PHP memory. Keeps peak worker memory bounded on
+     * 512 MiB containers even across month-long date ranges.
+     */
+    private function aggregateSql(Carbon $from, Carbon $to, Collection $games, string $tab): Collection
     {
-        $grouped = $rounds->groupBy(function (GameRound $round) use ($tab): string {
-            $date = $round->created_at->format('Y-m-d');
-            return match ($tab) {
-                'game' => $round->game.'|'.$date,
-                'user' => $round->user_id.'|'.$date,
-                default => $round->user_id.'|'.$round->game.'|'.$date,
-            };
-        });
+        $select = match ($tab) {
+            'game' => 'game, DATE(created_at) AS report_date',
+            'user' => 'user_id, DATE(created_at) AS report_date',
+            default => 'user_id, game, DATE(created_at) AS report_date',
+        };
+        $groupBy = match ($tab) {
+            'game' => ['game', DB::raw('DATE(created_at)')],
+            'user' => ['user_id', DB::raw('DATE(created_at)')],
+            default => ['user_id', 'game', DB::raw('DATE(created_at)')],
+        };
 
-        return $grouped->map(function (Collection $items) use ($rollbacks, $games): array {
-            /** @var GameRound $first */
-            $first = $items->first();
-            $betAmount = $items->sum('stake');
-            $payoutAmount = $items->sum('payout');
-            $rollbackAmount = $items->sum(fn (GameRound $round) => (int) $rollbacks->get($round->id, 0));
+        $grouped = DB::table('game_rounds')
+            ->whereBetween('created_at', [$from, $to])
+            ->selectRaw($select.', COUNT(*) AS bet_count, COALESCE(SUM(stake), 0) AS bet_amount, COALESCE(SUM(payout), 0) AS payout_amount, SUM(CASE WHEN payout > 0 THEN 1 ELSE 0 END) AS payout_count')
+            ->groupBy($groupBy)
+            ->get();
+
+        if ($grouped->isEmpty()) {
+            return collect();
+        }
+
+        // Rollbacks grouped by the same bucket key.
+        $rbSelect = match ($tab) {
+            'game' => 'game_rounds.game AS rb_game, DATE(game_rounds.created_at) AS report_date',
+            'user' => 'game_rounds.user_id AS rb_user_id, DATE(game_rounds.created_at) AS report_date',
+            default => 'game_rounds.user_id AS rb_user_id, game_rounds.game AS rb_game, DATE(game_rounds.created_at) AS report_date',
+        };
+        $rbGroupBy = match ($tab) {
+            'game' => ['game_rounds.game', DB::raw('DATE(game_rounds.created_at)')],
+            'user' => ['game_rounds.user_id', DB::raw('DATE(game_rounds.created_at)')],
+            default => ['game_rounds.user_id', 'game_rounds.game', DB::raw('DATE(game_rounds.created_at)')],
+        };
+
+        $rollbacks = DB::table('wallet_transactions')
+            ->join('game_rounds', 'game_rounds.id', '=', 'wallet_transactions.source_id')
+            ->where('wallet_transactions.type', 'rollback')
+            ->where('wallet_transactions.status', 'success')
+            ->where('wallet_transactions.source_type', 'game_round')
+            ->whereBetween('wallet_transactions.created_at', [$from, $to])
+            ->selectRaw($rbSelect.', COALESCE(SUM(ABS(wallet_transactions.amount)), 0) AS rollback_amount, COUNT(DISTINCT wallet_transactions.source_id) AS rollback_count')
+            ->groupBy($rbGroupBy)
+            ->get()
+            ->keyBy(fn (object $r): string => match ($tab) {
+                'game' => $r->rb_game.'|'.$r->report_date,
+                'user' => $r->rb_user_id.'|'.$r->report_date,
+                default => $r->rb_user_id.'|'.$r->rb_game.'|'.$r->report_date,
+            });
+
+        $users = $tab === 'game'
+            ? collect()
+            : User::query()
+                ->whereIn('id', $grouped->pluck('user_id')->filter()->unique()->all())
+                ->get(['id', 'name', 'first_name', 'last_name', 'phone', 'username'])
+                ->keyBy('id');
+
+        return $grouped->map(function (object $row) use ($rollbacks, $games, $users, $tab): array {
+            $userId = isset($row->user_id) ? (int) $row->user_id : null;
+            $gameSlug = isset($row->game) ? (string) $row->game : '';
+            $date = (string) $row->report_date;
+            $key = match ($tab) {
+                'game' => $gameSlug.'|'.$date,
+                'user' => $userId.'|'.$date,
+                default => $userId.'|'.$gameSlug.'|'.$date,
+            };
+
+            $rb = $rollbacks->get($key);
+            $user = $userId ? $users->get($userId) : null;
+            $betAmount = (float) $row->bet_amount;
+            $payoutAmount = (float) $row->payout_amount;
             $ggr = $betAmount - $payoutAmount;
 
             return [
-                'user_id' => $first->user_id,
-                'name' => $first->user?->name ?? 'Deleted member',
-                'phone' => $first->user?->phone ?: '-',
-                'game' => $games->get($first->game, str($first->game)->replace('-', ' ')->title()->toString()),
-                'game_slug' => $first->game,
+                'user_id' => $userId,
+                'name' => $user?->name ?? 'Deleted member',
+                'phone' => $user?->phone ?: '-',
+                'game' => $gameSlug !== '' ? $games->get($gameSlug, str($gameSlug)->replace('-', ' ')->title()->toString()) : '-',
+                'game_slug' => $gameSlug,
                 'bet_amount' => $betAmount,
                 'payout_amount' => $payoutAmount,
-                'rollback_amount' => $rollbackAmount,
-                'rollback_count' => $items->filter(fn (GameRound $round) => (int) $rollbacks->get($round->id, 0) > 0)->count(),
-                'bet_count' => $items->count(),
-                'payout_count' => $items->where('payout', '>', 0)->count(),
+                'rollback_amount' => $rb ? (float) $rb->rollback_amount : 0.0,
+                'rollback_count' => $rb ? (int) $rb->rollback_count : 0,
+                'bet_count' => (int) $row->bet_count,
+                'payout_count' => (int) $row->payout_count,
                 'ggr' => $ggr,
                 'ggr_percentage' => $betAmount > 0 ? $ggr / $betAmount : 0,
-                'date' => $first->created_at->format('Y-m-d'),
+                'date' => $date,
             ];
         })->values();
     }

@@ -125,7 +125,7 @@ class AppServiceProvider extends ServiceProvider
         }
 
         try {
-            if (\Illuminate\Support\Facades\Schema::hasTable('sessions')) {
+            if (\App\Support\TableGuard::has('sessions')) {
                 config(['session.driver' => 'database']);
             }
         } catch (\Throwable) {

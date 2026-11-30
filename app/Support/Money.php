@@ -3,7 +3,6 @@
 namespace App\Support;
 
 use App\Models\PlatformSetting;
-use Illuminate\Support\Facades\Schema;
 
 final class Money
 {
@@ -17,7 +16,7 @@ final class Money
 
         $code = 'ETB';
 
-        if (Schema::hasTable('platform_settings')) {
+        if (TableGuard::has('platform_settings')) {
             $code = (string) PlatformSetting::valueFor('currency_code', $code);
         }
 

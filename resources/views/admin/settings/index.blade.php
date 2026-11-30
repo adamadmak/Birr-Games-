@@ -5,6 +5,8 @@
      @method('PUT') is not inherited and this can post. --}}
 <form id="go-live-reset-form" method="POST" action="{{ route('admin.settings.go-live-reset') }}"
       data-confirm="This permanently deletes the records you ticked. It cannot be undone. Continue?">@csrf</form>
+<form id="run-sports-cashback-form" method="POST" action="{{ route('admin.settings.cashback.run') }}"
+      data-confirm="Calculate and credit sportsbook cashback for eligible players from the last completed period?">@csrf</form>
 @section('title', 'Configurations')
 
 @section('content')
@@ -17,6 +19,7 @@
         'frontend' => ['Frontend Configuration', 'fa-display'],
         'agent' => ['Agent Payment Config', 'fa-hand-holding-dollar'],
         'bonus' => ['Deposit Bonus', 'fa-gift'],
+        'cashback' => ['Sports Cashback', 'fa-rotate-left'],
         'security' => ['Security', 'fa-shield-halved'],
     ];
     $value = fn (string $key, mixed $default = '') => old($key, $settings[$key] ?? $default);
@@ -641,6 +644,123 @@ password: {{ $qtechTestCredentials['player_password'] }}</pre>
                                         <td>{{ number_format((float) $grant->deposit_amount, 2) }}</td>
                                         <td>{{ number_format((float) $grant->amount, 2) }} <small>({{ rtrim(rtrim(number_format((float) $grant->percent, 2), '0'), '.') }}%)</small></td>
                                         <td>{{ number_format($grant->remaining(), 2) }}</td>
+                                        <td><span class="status-badge {{ $grant->status === 'active' ? 'won' : '' }}">{{ ucfirst($grant->status) }}{{ $grant->forfeit_reason ? ' · '.$grant->forfeit_reason : '' }}</span></td>
+                                        <td>{{ $grant->created_at->format('M j, H:i') }}</td>
+                                        <td>{{ $grant->expires_at ? $grant->expires_at->format('M j, Y') : 'Never' }}</td>
+                                    </tr>
+                                @endforeach
+                            </tbody>
+                        </table>
+                    </div>
+                @endif
+            </section>
+        @elseif ($activeTab === 'cashback')
+            @php
+                $cbOn = (bool) (int) $value('sports_cashback_enabled', 0);
+                $cbPeriod = (string) $value('sports_cashback_period', 'weekly');
+                $cbPercent = (float) $value('sports_cashback_percent', 10);
+                $cbMinLoss = (float) $value('sports_cashback_min_loss', 100);
+                $cbMax = (float) $value('sports_cashback_max_amount', 5000);
+                $cbAuto = (bool) (int) $value('sports_cashback_auto_payout', 0);
+                $cbExample = 1000.0;
+                $cbExampleGrant = round($cbExample * $cbPercent / 100, 2);
+                if ($cbMax > 0) { $cbExampleGrant = min($cbExampleGrant, $cbMax); }
+            @endphp
+            <form method="POST" action="{{ route('admin.settings.update') }}">@csrf @method('PUT')<input type="hidden" name="section" value="cashback">
+                <div class="configuration-panel-title"><div><h2>Sportsbook Cashback</h2><p>Periodic play-only cashback on settled real-cash WinHouse losses. Players can claim from Sportsbook or My Bets, or you can enable automatic payout.</p></div>
+                    <span>{{ $cashback['ready'] ? ($cbOn ? 'Cashback on' : 'Cashback off') : 'Not set up' }}</span></div>
+
+                <div class="security-stats">
+                    <div><small>Unused cashback held</small><strong>{{ number_format($cashback['outstanding'], 2) }}</strong></div>
+                    <div><small>Paid today</small><strong>{{ number_format($cashback['today'], 2) }}</strong></div>
+                    <div><small>Paid this month</small><strong>{{ number_format($cashback['month'], 2) }}</strong></div>
+                    <div><small>Grants this month</small><strong>{{ number_format($cashback['month_count']) }}</strong></div>
+                </div>
+                @unless ($cashback['ready'])
+                    <div class="configuration-form-feedback"><div class="form-errors">The sportsbook cashback table is not there yet. Apply the waiting schema update on the System tab. Until then cashback is inactive and sportsbook bets are untouched.</div></div>
+                @endunless
+                @error('cashback')
+                    <div class="configuration-form-feedback"><div class="form-errors">{{ $message }}</div></div>
+                @enderror
+
+                <div class="configuration-form-section">
+                    <h3>Switch and rate</h3>
+                    <p>Applies to the last completed period ({{ $cashback['period']['label'] }}). Only real-cash settled losses count — bonus stakes, open tickets, and agent counter accounts are excluded.</p>
+                </div>
+                <div class="configuration-form-grid three">
+                    <label class="configuration-checkbox">
+                        <input type="checkbox" name="sports_cashback_enabled" value="1" @checked($cbOn)>
+                        <span>Enable sportsbook cashback</span>
+                        <small>Off by default. Shows the cashback card on Sportsbook and My Bets when turned on.</small>
+                    </label>
+                    <label>Period
+                        <select name="sports_cashback_period" required>
+                            <option value="weekly" @selected($cbPeriod !== 'daily')>Weekly (Mon – Sun)</option>
+                            <option value="daily" @selected($cbPeriod === 'daily')>Daily (Yesterday)</option>
+                        </select>
+                        <small>One grant per player per completed period.</small>
+                    </label>
+                    <label>Cashback percentage
+                        <input type="number" name="sports_cashback_percent" min="1" max="50" step="0.5" value="{{ $cbPercent }}" required>
+                        <small>At {{ rtrim(rtrim(number_format($cbPercent, 2), '0'), '.') }}%, a {{ number_format($cbExample, 0) }} ETB net loss earns {{ number_format($cbExampleGrant, 2) }} ETB play-only credit.</small>
+                    </label>
+                </div>
+
+                <div class="configuration-form-section divided">
+                    <h3>Limits and payout</h3>
+                    <p>Caps exposure and controls whether cashback is self-claimed or also credited automatically on the hourly tick.</p>
+                </div>
+                <div class="configuration-form-grid three">
+                    <label>Minimum net loss
+                        <input type="number" name="sports_cashback_min_loss" min="0" step="0.01" value="{{ $cbMinLoss }}" required>
+                        <small>ETB in settled real-cash losses required to qualify.</small>
+                    </label>
+                    <label>Maximum cashback per period
+                        <input type="number" name="sports_cashback_max_amount" min="0" step="0.01" value="{{ $cbMax }}" required>
+                        <small>ETB cap per player per period. 0 means no limit.</small>
+                    </label>
+                    <label>Daily platform budget
+                        <input type="number" name="sports_cashback_daily_budget" min="0" step="0.01" value="{{ $value('sports_cashback_daily_budget', 0) }}" required>
+                        <small>ETB across all players per day. 0 means no limit.</small>
+                    </label>
+                    <label>Cashback lasts
+                        <input type="number" name="sports_cashback_valid_days" min="0" max="365" step="1" value="{{ $value('sports_cashback_valid_days', 7) }}" required>
+                        <small>Days before unused cashback expires. 0 means never.</small>
+                    </label>
+                    <label class="configuration-checkbox">
+                        <input type="checkbox" name="sports_cashback_auto_payout" value="1" @checked($cbAuto)>
+                        <span>Auto-payout on scheduler tick</span>
+                        <small>Automatically credits eligible players for the last completed period every hour. Players can also self-claim at any time.</small>
+                    </label>
+                </div>
+
+                <div class="configuration-form-section divided">
+                    <h3>Manual payout run</h3>
+                    <div class="configuration-inline-action">
+                        <button type="submit" form="run-sports-cashback-form" @disabled(! $cashback['ready'] || ! $cbOn)><i class="fa-solid fa-play"></i> Run payout for {{ $cashback['period']['label'] }}</button>
+                        <p>Checks up to 50 players with sportsbook bets in {{ $cashback['period']['label'] }} who have not received cashback yet, verifies settled losses with WinHouse, and credits play-only cashback once per player.</p>
+                    </div>
+                </div>
+
+                <div class="configuration-form-actions"><button type="submit"><i class="fa-solid fa-check"></i> Save Sports Cashback</button></div>
+            </form>
+
+            <section class="configuration-panel">
+                <div class="configuration-panel-title"><div><h2>Recent sportsbook cashback</h2><p>The latest 25 grants, newest first.</p></div></div>
+                @if ($cashback['grants']->isEmpty())
+                    <p class="admin-empty">No sportsbook cashback has been paid yet.</p>
+                @else
+                    <div class="admin-table-wrap">
+                        <table class="admin-table">
+                            <thead><tr><th>Player</th><th>Period</th><th>Net Loss</th><th>Cashback</th><th>Source</th><th>Status</th><th>Paid</th><th>Expires</th></tr></thead>
+                            <tbody>
+                                @foreach ($cashback['grants'] as $grant)
+                                    <tr>
+                                        <td><a href="{{ route('admin.members.show', $grant->user_id) }}">{{ $grant->user?->name ?: ('#'.$grant->user_id) }}</a></td>
+                                        <td>{{ $grant->period_key }}</td>
+                                        <td>{{ number_format((float) $grant->net_loss, 2) }}</td>
+                                        <td>{{ number_format((float) $grant->amount, 2) }} <small>({{ rtrim(rtrim(number_format((float) $grant->percent, 2), '0'), '.') }}%)</small></td>
+                                        <td>{{ ucfirst($grant->source) }}</td>
                                         <td><span class="status-badge {{ $grant->status === 'active' ? 'won' : '' }}">{{ ucfirst($grant->status) }}{{ $grant->forfeit_reason ? ' · '.$grant->forfeit_reason : '' }}</span></td>
                                         <td>{{ $grant->created_at->format('M j, H:i') }}</td>
                                         <td>{{ $grant->expires_at ? $grant->expires_at->format('M j, Y') : 'Never' }}</td>

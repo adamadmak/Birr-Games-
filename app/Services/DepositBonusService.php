@@ -48,11 +48,7 @@ class DepositBonusService
     public static function tablesReady(): bool
     {
         if (self::$ready === null) {
-            try {
-                self::$ready = Schema::hasTable('deposit_bonus_grants');
-            } catch (\Throwable) {
-                self::$ready = false;
-            }
+            self::$ready = \App\Support\TableGuard::has('deposit_bonus_grants');
         }
 
         return self::$ready;
@@ -61,6 +57,7 @@ class DepositBonusService
     public static function resetTableCheck(): void
     {
         self::$ready = null;
+        \App\Support\TableGuard::flush('deposit_bonus_grants');
     }
 
     /* ------------------------------------------------------------------ */

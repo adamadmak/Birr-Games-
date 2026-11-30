@@ -50,8 +50,8 @@
                 if (!tg) return;
                 try { tg.ready(); } catch(e) {}
                 try { tg.expand(); } catch(e) {}
-                try { if (typeof tg.setHeaderColor === 'function') tg.setHeaderColor('#0b0b0c'); } catch(e) {}
-                try { if (typeof tg.setBackgroundColor === 'function') tg.setBackgroundColor('#0b0b0c'); } catch(e) {}
+                try { if (typeof tg.setHeaderColor === 'function') tg.setHeaderColor('#0f3fa6'); } catch(e) {}
+                try { if (typeof tg.setBackgroundColor === 'function') tg.setBackgroundColor('#070d1c'); } catch(e) {}
                 try { if (typeof tg.disableVerticalSwipes === 'function') tg.disableVerticalSwipes(); } catch(e) {}
                 try { if (typeof tg.enableClosingConfirmation === 'function') tg.enableClosingConfirmation(); } catch(e) {}
                 try { if (tg.BackButton) tg.BackButton.hide(); } catch(e) {}
@@ -156,16 +156,18 @@
             document.addEventListener('click', onUserGesture, { passive: true });
         })();
     </script>
+    <script>try{if(sessionStorage.getItem('lucy-splash-seen')==='1')document.documentElement.classList.add('splash-seen');}catch(e){}</script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     {{-- One variable font covers every weight the stylesheet asks for (300-950),
-         replacing five static Urbanist files plus the Outfit and Plus Jakarta
-         families that were loaded but only ever used as fallbacks. --}}
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Urbanist:wght@300..900&display=swap">
+         loaded non-blocking so slow carriers never stall first paint. --}}
+    <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Urbanist:wght@300..900&display=swap" onload="this.onload=null;this.rel='stylesheet'">
+    <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Urbanist:wght@300..900&display=swap"></noscript>
     @if (app()->getLocale() === 'am')
         {{-- Urbanist has no Ge'ez glyphs, so Amharic would fall back to whatever the
              device happens to have. Noto Sans Ethiopic is fetched only for this locale. --}}
-        <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+Ethiopic:wght@400;500;600;700&display=swap">
+        <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Noto+Sans+Ethiopic:wght@400;500;600;700&display=swap" onload="this.onload=null;this.rel='stylesheet'">
+        <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+Ethiopic:wght@400;500;600;700&display=swap"></noscript>
     @endif
     {{-- Font Awesome was loaded on every player page for four icons on a single
          screen; those are inline SVG now, so the webfont is gone entirely. --}}
@@ -454,7 +456,7 @@
          * which is enough for casino play (that path re-renders the page anyway).
          */
         (function () {
-            var FAST = {{ request()->routeIs('sportsbook') ? 5000 : 0 }};
+            var FAST = {{ request()->routeIs('sportsbook') ? 12000 : 0 }};
             var pill = document.querySelector('[data-balance-pill]');
             var full = document.querySelector('[data-balance-formatted]');
             if (!pill && !full) return;
@@ -511,9 +513,11 @@
     {{-- Springs, drag and haptics (the apple-design skill). First: lobby-hero.js uses it. --}}
     <script src="/js/fluid.js?v={{ @filemtime(public_path('js/fluid.js')) ?: time() }}" defer></script>
     <script src="/js/lucy-play.js?v={{ @filemtime(public_path('js/lucy-play.js')) ?: time() }}" defer></script>
-    <script src="/js/lobby-rails.js?v={{ @filemtime(public_path('js/lobby-rails.js')) ?: time() }}" defer></script>
-    <script src="/js/lobby-fx.js?v={{ @filemtime(public_path('js/lobby-fx.js')) ?: time() }}" defer></script>
-    <script src="/js/lobby-hero.js?v={{ @filemtime(public_path('js/lobby-hero.js')) ?: time() }}" defer></script>
+    @if (request()->routeIs('home', 'lobby*', 'games.index'))
+        <script src="/js/lobby-rails.js?v={{ @filemtime(public_path('js/lobby-rails.js')) ?: time() }}" defer></script>
+        <script src="/js/lobby-fx.js?v={{ @filemtime(public_path('js/lobby-fx.js')) ?: time() }}" defer></script>
+        <script src="/js/lobby-hero.js?v={{ @filemtime(public_path('js/lobby-hero.js')) ?: time() }}" defer></script>
+    @endif
 
     {{-- Installability: keep the app on the home screen, in a browser or in Telegram. --}}
     <script>

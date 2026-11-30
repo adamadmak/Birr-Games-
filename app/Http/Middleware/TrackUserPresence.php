@@ -51,6 +51,15 @@ class TrackUserPresence
             return $response;
         }
 
+        // Balance polls fire every few seconds from open sportsbook tabs. When
+        // this player was already recorded within REFRESH_SECONDS, return early
+        // without reading & unserializing the ~110 KB presence:map file.
+        $isBalancePoll = $request->route()?->getName() === 'player.balance';
+        $seenKey = 'presence:seen:'.$user->id;
+        if ($isBalancePoll && Cache::get($seenKey)) {
+            return $response;
+        }
+
         [$currentPage, $currentGame, $gameTitle] = $this->describe($request);
 
         $map = $this->freshEntries();
@@ -63,7 +72,7 @@ class TrackUserPresence
          * players who poll the most. A poll keeps whatever the entry already says.
          */
         $existingEntry = $map[(string) $user->id] ?? null;
-        if ($request->route()?->getName() === 'player.balance' && is_array($existingEntry)) {
+        if ($isBalancePoll && is_array($existingEntry)) {
             $currentPage = (string) ($existingEntry['current_page'] ?? $currentPage);
             $currentGame = $existingEntry['current_game'] ?? null;
             $gameTitle = $existingEntry['current_game_title'] ?? null;
@@ -84,6 +93,8 @@ class TrackUserPresence
         if (is_array($existing)
             && ($existing['current_page'] ?? null) === $currentPage
             && strcmp((string) ($existing['last_active_at'] ?? ''), now()->subSeconds(self::REFRESH_SECONDS)->toIso8601String()) >= 0) {
+            Cache::put($seenKey, 1, self::REFRESH_SECONDS);
+
             return $response;
         }
 
@@ -107,6 +118,7 @@ class TrackUserPresence
         }
 
         Cache::put(self::KEY, $map, now()->addMinutes(self::TTL_MINUTES * 2));
+        Cache::put($seenKey, 1, self::REFRESH_SECONDS);
 
         return $response;
     }

@@ -3,9 +3,13 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Cache;
 
 class PlatformSetting extends Model
 {
+    private const SHARED_CACHE_KEY = 'platform_settings.all';
+    private const SHARED_CACHE_TTL = 300;
+
     protected static array $valueCache = [];
 
     public $timestamps = false;
@@ -32,15 +36,25 @@ class PlatformSetting extends Model
         return static::$valueCache[$key] ?? $default;
     }
 
-    /** Load every setting in one query. */
+    /** Load every setting in one query (backed by shared cache across requests). */
     public static function warm(): void
     {
         try {
-            static::$valueCache = static::query()->pluck('value', 'key')->all() + static::$valueCache;
+            $all = Cache::remember(
+                self::SHARED_CACHE_KEY,
+                self::SHARED_CACHE_TTL,
+                static fn (): array => static::query()->pluck('value', 'key')->all()
+            );
+            static::$valueCache = (is_array($all) ? $all : []) + static::$valueCache;
             static::$allLoaded = true;
         } catch (\Throwable) {
-            // A missing table during install or migration must not break page rendering.
-            static::$allLoaded = false;
+            try {
+                static::$valueCache = static::query()->pluck('value', 'key')->all() + static::$valueCache;
+                static::$allLoaded = true;
+            } catch (\Throwable) {
+                // A missing table during install or migration must not break page rendering.
+                static::$allLoaded = false;
+            }
         }
     }
 
@@ -61,5 +75,9 @@ class PlatformSetting extends Model
     {
         static::$valueCache = [];
         static::$allLoaded = false;
+        try {
+            Cache::forget(self::SHARED_CACHE_KEY);
+        } catch (\Throwable) {
+        }
     }
 }

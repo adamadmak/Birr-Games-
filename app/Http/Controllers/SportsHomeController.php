@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Game;
 use App\Models\WinhouseSession;
+use App\Services\SportsCashbackService;
 use App\Support\CatalogCache;
 use App\Support\Winhouse;
 use App\Support\WinsTicker;
@@ -19,10 +20,13 @@ class SportsHomeController
     /** How many casino tiles sit under the book. A teaser, not the catalogue. */
     private const CASINO_PICKS = 12;
 
-    public function index(Request $request): View
+    public function index(Request $request, SportsCashbackService $cashback): View
     {
+        $player = $request->user();
+
         return view('home', [
             'bookSrc' => $this->bookSrc($request),
+            'cashbackSummary' => $player ? $cashback->summaryFor($player) : null,
             // Identical for every visitor and changed only by catalog syncs, so it
             // is cached like the lobby's featured game (revision-keyed, see CatalogCache).
             'casinoPicks' => CatalogCache::rememberAux(
@@ -62,18 +66,36 @@ class SportsHomeController
             return $src;
         }
 
-        $session = 'wh_'.$player->id.'_'.bin2hex(random_bytes(6));
         $expiry = (int) (microtime(true) * 1000) + 120000;   // 2 minutes is ample to load a page
 
-        WinhouseSession::create([
-            'user_id' => $player->id,
-            'external_session_id' => $session,
-            'mode' => Winhouse::mode(),
-            'currency' => Winhouse::currency(),
-            'status' => 'active',
-            'expires_at' => now()->addHours(12),
-            'last_activity_at' => now(),
-        ]);
+        // Reuse an active session with > 1 hour left instead of inserting a new row on every page load.
+        $existing = WinhouseSession::query()
+            ->where('user_id', $player->id)
+            ->where('status', 'active')
+            ->where('mode', Winhouse::mode())
+            ->where('currency', Winhouse::currency())
+            ->where('expires_at', '>', now()->addHour())
+            ->latest('id')
+            ->first();
+
+        if ($existing) {
+            $session = $existing->external_session_id;
+            if (! $existing->last_activity_at || $existing->last_activity_at->lt(now()->subMinutes(5))) {
+                $existing->forceFill(['last_activity_at' => now()])->save();
+            }
+        } else {
+            $session = 'wh_'.$player->id.'_'.bin2hex(random_bytes(6));
+
+            WinhouseSession::create([
+                'user_id' => $player->id,
+                'external_session_id' => $session,
+                'mode' => Winhouse::mode(),
+                'currency' => Winhouse::currency(),
+                'status' => 'active',
+                'expires_at' => now()->addHours(12),
+                'last_activity_at' => now(),
+            ]);
+        }
 
         $extId = 'player_'.$player->id;
         $sig = hash_hmac('sha256', $extId.'|'.$expiry.'|'.$session, $secret);

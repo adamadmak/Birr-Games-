@@ -7,6 +7,7 @@ use App\Models\PlatformSetting;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\View\View;
 
 /**
@@ -67,30 +68,38 @@ class TournamentController
     private function leaderboard(Carbon $day, array $prizes): Collection
     {
         $paidPlaces = (int) PlatformSetting::valueFor('tournament_paid_places', 10);
+        $isToday = $day->isSameDay(Carbon::today());
+        $cacheKey = 'tournament:board:'.$day->format('Y-m-d').':'.$paidPlaces.':'.md5(json_encode($prizes));
+        $ttl = $isToday ? 60 : 86400;
 
-        return GameRound::query()
-            ->selectRaw('user_id, COUNT(*) AS rounds, COALESCE(SUM(stake), 0) AS staked, MIN(created_at) AS first_bet_at')
-            ->with('user:id,name,first_name,phone')
-            ->whereBetween('created_at', [$day->copy()->startOfDay(), $day->copy()->endOfDay()])
-            ->groupBy('user_id')
-            ->orderByDesc('staked')
-            ->orderBy('first_bet_at')
-            ->limit(self::BOARD_SIZE)
-            ->get()
-            ->values()
-            ->map(function (GameRound $row, int $index) use ($prizes, $paidPlaces): array {
-                $rank = $index + 1;
+        $rows = Cache::remember($cacheKey, $ttl, function () use ($day, $prizes, $paidPlaces): array {
+            return GameRound::query()
+                ->selectRaw('user_id, COUNT(*) AS rounds, COALESCE(SUM(stake), 0) AS staked, MIN(created_at) AS first_bet_at')
+                ->with('user:id,name,first_name,phone')
+                ->whereBetween('created_at', [$day->copy()->startOfDay(), $day->copy()->endOfDay()])
+                ->groupBy('user_id')
+                ->orderByDesc('staked')
+                ->orderBy('first_bet_at')
+                ->limit(self::BOARD_SIZE)
+                ->get()
+                ->values()
+                ->map(function (GameRound $row, int $index) use ($prizes, $paidPlaces): array {
+                    $rank = $index + 1;
 
-                return [
-                    'rank' => $rank,
-                    'user_id' => (int) $row->user_id,
-                    'name' => $this->displayName($row->user),
-                    'phone' => $this->maskPhone($row->user?->phone),
-                    'rounds' => (int) $row->rounds,
-                    'staked' => (float) $row->staked,
-                    'prize' => $rank <= $paidPlaces ? ($prizes[$rank] ?? $prizes['other']) : 0.0,
-                ];
-            });
+                    return [
+                        'rank' => $rank,
+                        'user_id' => (int) $row->user_id,
+                        'name' => $this->displayName($row->user),
+                        'phone' => $this->maskPhone($row->user?->phone),
+                        'rounds' => (int) $row->rounds,
+                        'staked' => (float) $row->staked,
+                        'prize' => $rank <= $paidPlaces ? ($prizes[$rank] ?? $prizes['other']) : 0.0,
+                    ];
+                })
+                ->all();
+        });
+
+        return collect($rows);
     }
 
     /** @return array<int|string, float> */

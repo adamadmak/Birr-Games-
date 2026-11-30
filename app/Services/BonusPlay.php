@@ -45,11 +45,7 @@ final class BonusPlay
     public static function ready(): bool
     {
         if (self::$ready === null) {
-            try {
-                self::$ready = Schema::hasTable('bonus_stakes');
-            } catch (\Throwable) {
-                self::$ready = false;
-            }
+            self::$ready = \App\Support\TableGuard::has('bonus_stakes');
         }
 
         return self::$ready;
@@ -59,6 +55,7 @@ final class BonusPlay
     public static function reset(): void
     {
         self::$ready = null;
+        \App\Support\TableGuard::flush('bonus_stakes');
     }
 
     /**

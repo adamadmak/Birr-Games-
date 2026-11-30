@@ -34,6 +34,7 @@
     </section>
 
     @include('partials.win-ticker')
+    @include('partials.sports-cashback-card')
 
     {{-- Phones: one thing at a time. The switch shows the book or the casino
          shelf; desktop shows both and hides the switch. --}}

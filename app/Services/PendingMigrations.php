@@ -77,6 +77,11 @@ final class PendingMigrations
         Artisan::call('migrate', ['--force' => true]);
         $output = trim(Artisan::output());
 
+        \App\Support\TableGuard::flush();
+        \App\Services\BonusPlay::reset();
+        \App\Services\DepositBonusService::resetTableCheck();
+        \App\Services\SportsCashbackService::resetTableCheck();
+
         return [
             'ran' => array_values(array_diff($this->applied(), $before)),
             'output' => $output,

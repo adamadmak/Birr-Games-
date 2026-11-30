@@ -180,6 +180,7 @@ Route::middleware('auth')->prefix('player')->name('player.')->group(function () 
     Route::get('/wallet', [PlayerController::class, 'wallet'])->name('wallet');
     // My Bets: the player's sportsbook tickets, each pick marked (PlayerBetsController).
     Route::get('/bets', [\App\Http\Controllers\PlayerBetsController::class, 'index'])->middleware('throttle:60,1,player-bets')->name('bets');
+    Route::post('/sports-cashback/claim', [\App\Http\Controllers\PlayerCashbackController::class, 'claim'])->middleware('throttle:5,1,sports-cashback')->name('sports-cashback.claim');
     Route::get('/tournament', [\App\Http\Controllers\TournamentController::class, 'index'])->name('tournament');
     Route::post('/wallet/deposits', [PlayerDepositController::class, 'store'])->middleware('throttle:10,1,deposit')->name('deposits.store');
     Route::patch('/wallet/deposits/{order}/cancel', [PlayerDepositController::class, 'cancel'])->name('deposits.cancel');
@@ -353,6 +354,7 @@ Route::prefix('admin')->name('admin.')->middleware(['auth', 'admin', 'audit.admi
     Route::post('/settings/bigbang/test', [AdminSettingController::class, 'testBigBang'])->name('settings.bigbang.test');
     Route::post('/settings/qtech/test-credentials', [AdminSettingController::class, 'issueQtechTestCredentials'])->name('settings.qtech.credentials');
     Route::post('/settings/qtech/repair-test-players', [AdminSettingController::class, 'repairQtechTestPlayers'])->name('settings.qtech.repair');
+    Route::post('/settings/cashback/run', [AdminSettingController::class, 'runSportsCashback'])->middleware('throttle:5,1')->name('settings.cashback.run');
     Route::get('/telegram/broadcast-bot', [AdminTelegramBroadcastController::class, 'index'])->name('telegram.index');
     Route::get('/telegram/templates/create', [AdminTelegramBroadcastController::class, 'createTemplate'])->name('telegram.templates.create');
     Route::post('/telegram/templates', [AdminTelegramBroadcastController::class, 'storeTemplate'])->name('telegram.templates.store');

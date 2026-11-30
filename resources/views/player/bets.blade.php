@@ -20,6 +20,8 @@
         <span>{{ __('Your bet slips, with each pick marked when its match ends.') }}</span>
     </header>
 
+    @include('partials.sports-cashback-card')
+
     <nav class="bets-tabs" aria-label="{{ __('Filter bets') }}">
         @foreach (['all' => __('All'), 'open' => __('Open'), 'won' => __('Won'), 'lost' => __('Lost')] as $key => $label)
             <a class="{{ $tab === $key ? 'active' : '' }}" href="{{ route('player.bets', $key === 'all' ? [] : ['tab' => $key]) }}" @if($tab === $key) aria-current="page" @endif>{{ $label }}</a>

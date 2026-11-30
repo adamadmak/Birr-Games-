@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\SportsCashbackService;
 use App\Services\WinhouseTicketsClient;
 use App\Support\BetPick;
 use Illuminate\Http\Request;
@@ -19,7 +20,7 @@ class PlayerBetsController
     /** Our tabs, and the WinHouse status each one asks for. */
     public const TABS = ['all' => null, 'open' => 'open', 'won' => 'won', 'lost' => 'lost'];
 
-    public function index(Request $request, WinhouseTicketsClient $client): View
+    public function index(Request $request, WinhouseTicketsClient $client, SportsCashbackService $cashback): View
     {
         $player = $request->user();
         $tab = array_key_exists($request->query('tab'), self::TABS) ? $request->query('tab') : 'all';
@@ -30,7 +31,7 @@ class PlayerBetsController
             'status' => self::TABS[$tab],
             'limit' => self::PER_PAGE,
             'offset' => ($page - 1) * self::PER_PAGE,
-        ]);
+        ], cacheSeconds: 20);
 
         // Kept to this player even if WinHouse ever ignored the filter.
         $tickets = collect($result['tickets'])
@@ -46,6 +47,7 @@ class PlayerBetsController
             'page' => $page,
             'hasMore' => $page * self::PER_PAGE < $total,
             'unavailable' => ! $result['ok'],
+            'cashbackSummary' => $cashback->summaryFor($player),
         ]);
     }
 }

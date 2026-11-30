@@ -67,6 +67,21 @@ Schedule::call(fn () => \App\Models\QtechSession::query()
     ->everyTenMinutes()
     ->withoutOverlapping(10);
 
+Schedule::call(function (): void {
+    if (! \App\Support\TableGuard::has('winhouse_sessions')) {
+        return;
+    }
+    \App\Models\WinhouseSession::query()
+        ->where('status', 'active')
+        ->where(fn ($query) => $query
+            ->where('expires_at', '<=', now())
+            ->orWhere('last_activity_at', '<=', now()->subHours(12)))
+        ->update(['status' => 'expired', 'updated_at' => now()]);
+})
+    ->name('expire-winhouse-sessions')
+    ->everyTenMinutes()
+    ->withoutOverlapping(10);
+
 // Deposit bonus: take back what has run out of time, and forget finished rounds.
 // Both do nothing until the deposit-bonus migration has been applied.
 Schedule::call(fn () => app(\App\Services\DepositBonusService::class)->expireDue())
@@ -78,17 +93,32 @@ Schedule::call(fn () => \App\Services\BonusPlay::prune())
     ->dailyAt('03:30')
     ->withoutOverlapping(10);
 
+// Sportsbook cashback: expire overdue play-only grants and run optional auto-payout.
+// Both safely no-op until the cashback migration has been applied and enabled.
+Schedule::call(fn () => app(\App\Services\SportsCashbackService::class)->expireDue())
+    ->name('expire-sports-cashback')
+    ->hourly()
+    ->withoutOverlapping(10);
+Schedule::call(fn () => app(\App\Services\SportsCashbackService::class)->runAutoPayout())
+    ->name('payout-sports-cashback')
+    ->hourlyAt(12)
+    ->withoutOverlapping(10);
+
 // Passwords the bot sent are removed from the chat a few minutes later. A failed delete
 // (network, rate limit) is tried again on the next run, and given up on after two hours.
 Schedule::call(function (): void {
-    if (! \Illuminate\Support\Facades\Schema::hasTable('telegram_secret_messages')) {
+    if (! \App\Support\TableGuard::has('telegram_secret_messages')) {
         return;
     }
 
+    $deadline = microtime(true) + 15.0;
     $bot = app(\App\Services\TelegramBotService::class);
     \Illuminate\Support\Facades\DB::table('telegram_secret_messages')
-        ->where('delete_after', '<=', now())->orderBy('id')->limit(100)->get()
-        ->each(function ($row) use ($bot): void {
+        ->where('delete_after', '<=', now())->orderBy('id')->limit(50)->get()
+        ->each(function ($row) use ($bot, $deadline) {
+            if (microtime(true) >= $deadline) {
+                return false;
+            }
             try {
                 $bot->deleteMessage($row->chat_id, $row->message_id);
             } catch (\Throwable) {

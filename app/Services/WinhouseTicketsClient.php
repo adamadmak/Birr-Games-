@@ -7,6 +7,7 @@ use App\Support\Winhouse;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Throwable;
 
@@ -56,16 +57,29 @@ final class WinhouseTicketsClient
      * A page of tickets.
      *
      * @param  array<string, scalar|null>  $query  passed through (limit, offset, status, player_id, from, to)
+     * @param  int  $cacheSeconds  short TTL cache for interactive player pages (0 = always fresh)
      * @return array{ok: bool, status: int, error: ?string, tickets: list<array<string, mixed>>, meta: array<string, mixed>}
      */
-    public function tickets(array $query = []): array
+    public function tickets(array $query = [], int $cacheSeconds = 0): array
     {
         if (! $this->configured()) {
             return $this->failure(0, 'The WinHouse API key and iframe key are not set. Add them under Configuration → System.');
         }
 
+        $params = $this->params($query);
+        $cacheKey = $cacheSeconds > 0
+            ? 'winhouse:tickets:'.hash('sha256', self::baseUrl().'|'.json_encode($params))
+            : null;
+
+        if ($cacheKey !== null && ! app()->runningUnitTests()) {
+            $cached = Cache::get($cacheKey);
+            if (is_array($cached) && ($cached['ok'] ?? false) === true) {
+                return $cached;
+            }
+        }
+
         try {
-            $response = $this->request()->get('/tenant/api/tickets', $this->params($query));
+            $response = $this->request()->get('/tenant/api/tickets', $params);
         } catch (Throwable $e) {
             return $this->failure(0, 'WinHouse did not answer: '.$e->getMessage());
         }
@@ -81,13 +95,19 @@ final class WinhouseTicketsClient
 
         $list = $this->ticketList($payload);
 
-        return [
+        $result = [
             'ok' => true,
             'status' => $response->status(),
             'error' => null,
             'tickets' => array_values(array_map(fn ($t) => $this->normalize($t), array_filter($list, 'is_array'))),
             'meta' => $this->meta($payload, count($list), $query),
         ];
+
+        if ($cacheKey !== null && ! app()->runningUnitTests()) {
+            Cache::put($cacheKey, $result, $cacheSeconds);
+        }
+
+        return $result;
     }
 
     /**
@@ -114,7 +134,7 @@ final class WinhouseTicketsClient
             // fall through to the scan
         }
 
-        for ($offset = 0; $offset < 10 * self::SCAN_LIMIT; $offset += self::SCAN_LIMIT) {
+        for ($offset = 0; $offset < 5 * self::SCAN_LIMIT; $offset += self::SCAN_LIMIT) {
             $page = $this->tickets(['limit' => self::SCAN_LIMIT, 'offset' => $offset]);
             if (! $page['ok']) {
                 return null;
@@ -241,9 +261,9 @@ final class WinhouseTicketsClient
             // Documented (docs/agent.md §4.7): X-Customer-Key plus a Bearer API key.
             ->withHeaders(['X-Customer-Key' => Winhouse::iframeKey(), 'X-API-Key' => $key])
             ->withToken($key)
-            ->connectTimeout(5)
-            ->timeout(20)
-            ->retry(2, 400, throw: false);
+            ->connectTimeout(4)
+            ->timeout(10)
+            ->retry(1, 250, throw: false);
 
         // Same escape hatch as the Telegram client: a host whose PHP has no CA
         // store can point at a bundle instead of failing every call.

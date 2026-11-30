@@ -3201,7 +3201,7 @@ body.player-guest { background: linear-gradient(170deg, #0c1018, #0a0d14 58%, #0
     z-index: 2;
     background: linear-gradient(105deg, transparent 42%, rgba(255, 255, 255, .13) 50%, transparent 58%);
     transform: translateX(-130%);
-    animation: heroSheen 9s ease-in-out 2s infinite;
+    animation: heroSheen 2.4s ease-in-out .6s 1;
     pointer-events: none;
 }
 @keyframes heroSheen { 0% { transform: translateX(-130%); } 38%, 100% { transform: translateX(130%); } }
@@ -3319,7 +3319,7 @@ body.player-guest { background: linear-gradient(170deg, #0c1018, #0a0d14 58%, #0
 }
 .promo-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 4px; }
 .promo-actions .button { min-height: 44px; padding: 10px 22px; font-size: 14px; }
-.promo-art { position: relative; z-index: 1; height: 100%; min-height: 0; background: center / contain no-repeat; animation: promoFloat 7s ease-in-out infinite; filter: drop-shadow(0 24px 34px rgba(0,0,0,.45)); }
+.promo-art { position: relative; z-index: 1; height: 100%; min-height: 0; background: center / contain no-repeat; filter: drop-shadow(0 24px 34px rgba(0,0,0,.45)); }
 .promo-welcome .promo-art { background-image: url('/images/hero-promo-welcome.svg'); }
 .promo-games .promo-art { background-image: url('/images/hero-promo-games.svg'); }
 @keyframes promoFloat { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-9px); } }
@@ -3833,7 +3833,7 @@ body.player-guest {
     font-size: 11px; font-weight: 800; letter-spacing: .16em; text-transform: uppercase;
     color: rgba(255, 255, 255, .82);
 }
-.sports-eyebrow i { width: 8px; height: 8px; border-radius: 50%; background: var(--brand-gold); box-shadow: 0 0 0 4px rgba(255, 215, 94, .25); animation: sportsPulse 1.6s ease-in-out infinite; }
+.sports-eyebrow i { width: 8px; height: 8px; border-radius: 50%; background: var(--brand-gold); box-shadow: 0 0 0 4px rgba(255, 215, 94, .25); }
 @keyframes sportsPulse { 50% { box-shadow: 0 0 0 7px rgba(255, 215, 94, .08); } }
 .sports-hero h1 { margin: 0 0 10px; font-size: clamp(28px, 3.6vw, 46px); line-height: .98; letter-spacing: -.035em; font-weight: 900; text-shadow: 0 2px 18px rgba(0, 0, 0, .25); }
 .sports-hero h1 em { font-style: normal; color: var(--brand-gold); }
@@ -3974,9 +3974,10 @@ body.player-guest {
         font: inherit; font-size: 12px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase;
     }
     .home-switch [aria-selected="true"] { background: #fff; color: #1d5fe0; box-shadow: inset 0 -3px 0 #1d5fe0; }
-    .sports-book { margin: 0; border: 0; border-radius: 0; box-shadow: none; scroll-margin-top: 60px; }
-    /* No min-height on phones: a frame taller than the screen parks the book's own tab bar and betslip below the fold (WinHouse docs §6). */
-    .sports-book iframe { height: calc(100dvh - 60px - 64px); min-height: 0; }
+    .sports-book { margin: 0; border: 0; border-radius: 0; box-shadow: none; scroll-margin-top: calc(60px + var(--tg-top-inset)); }
+    /* No min-height on phones: a frame taller than the screen parks the book's own tab bar and betslip below the fold (WinHouse docs §6). Account for Telegram fullscreen top inset and iOS home indicator safe-area. */
+    .sports-book iframe { height: calc(100dvh - 60px - 64px - var(--tg-top-inset) - var(--safe-b)); min-height: 0; }
+    .sports-booking-hint { margin: 8px 10px; }
     .home-casino { padding: 14px 10px 0; }
     .home-casino-head .sports-eyebrow { display: none; }
     .home-casino-rail { grid-auto-flow: row; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-columns: auto; gap: 12px 8px; padding: 0; overflow: visible; }
@@ -4187,9 +4188,17 @@ a, button, [role="button"], input, select, textarea, label, summary {
     touch-action: manipulation;
     -webkit-tap-highlight-color: transparent;
 }
+html.splash-seen .splash-screen { display: none !important; }
+:where(a, button, [role="button"], input, select, textarea, summary):focus-visible {
+    outline: 2px solid var(--brand-gold, #ffc72c);
+    outline-offset: 2px;
+}
 :where(.button, .auth-submit-btn, .wd-submit-btn, .wd-cancel-btn, .deposit-flow-primary, .deposit-flow-secondary,
-       .copy-button, .wallet-mode-tabs a, .lobby-chip, .player-mobile-nav a, .hero-dot, .bonus-claim-button,
-       .deposit-resume-actions button, .withdrawal-cancel-button, .auth-forgot):active:not(:disabled) {
+       .copy-button, .wallet-mode-tabs a, .lobby-chip, .player-mobile-nav a, .player-mobile-nav button,
+       .player-menu-toggle, .player-search-link, .player-deposit-btn, .player-wallet-pill, .player-auth-btn,
+       .home-switch button, .home-switch a, .home-casino-all, .player-side-nav a, .recent-chip,
+       .sports-booking-hint summary, .bets-pager a, .hero-dot, .bonus-claim-button,
+       .cashback-claim-btn, .deposit-resume-actions button, .withdrawal-cancel-button, .auth-forgot):active:not(:disabled) {
     scale: .97;
 }
 :where(.game-card, .member-game-card, .deposit-method-card, .deposit-agent-card, .promo-card):active {
@@ -4278,6 +4287,70 @@ html:lang(am) :is(h1, h2, h3, .page-intro h1, .prose-page > h1, .hero-copy h1, .
 .sports-booking-hint summary strong { text-decoration: underline; text-underline-offset: 3px; }
 .sports-booking-hint ol { margin: 8px 0 2px; padding-left: 20px; display: grid; gap: 4px; }
 .sports-booking-hint :lang(am), :lang(am) .sports-booking-hint { line-height: 1.6; letter-spacing: normal; }
+
+/* ===== Sportsbook Cashback Card ===== */
+.sports-cashback-card {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    margin: 0 0 12px;
+    padding: 14px 18px;
+    border-radius: 16px;
+    border: 1px solid rgba(255, 199, 44, .28);
+    background: linear-gradient(120deg, rgba(15, 63, 166, .32) 0%, rgba(11, 26, 69, .72) 100%);
+    box-shadow: 0 10px 26px rgba(4, 12, 40, .28);
+}
+.sports-cashback-card.is-claimable {
+    border-color: rgba(255, 199, 44, .6);
+    background: linear-gradient(120deg, rgba(29, 95, 224, .42) 0%, rgba(15, 42, 110, .86) 65%, rgba(255, 199, 44, .18) 100%);
+}
+.sports-cashback-copy { display: grid; gap: 4px; min-width: 0; }
+.sports-cashback-badge {
+    justify-self: start;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: var(--secondary, #ffc72c);
+    color: #1c1400;
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: .07em;
+    text-transform: uppercase;
+}
+.sports-cashback-copy strong { color: #fff; font-size: 15px; line-height: 1.25; }
+.sports-cashback-copy p { margin: 0; color: rgba(235, 242, 255, .82); font-size: 12px; line-height: 1.45; }
+.sports-cashback-action { flex: 0 0 auto; }
+.sports-cashback-action .button { min-height: 40px; padding: 8px 16px; font-size: 13px; white-space: nowrap; }
+.sports-cashback-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 13px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 800;
+    background: rgba(59, 233, 164, .16);
+    border: 1px solid rgba(59, 233, 164, .42);
+    color: #b9f6d2;
+}
+@media (max-width: 700px) {
+    .sports-cashback-card {
+        flex-direction: column;
+        align-items: stretch;
+        margin: 8px 10px;
+        padding: 12px 14px;
+        gap: 10px;
+    }
+    .sports-cashback-action .button,
+    .sports-cashback-action form { width: 100%; }
+}
+@media (prefers-reduced-transparency: reduce) {
+    .sports-cashback-card { background: #0c1f52; }
+}
+@media (prefers-contrast: more) {
+    .sports-cashback-card { border-color: #ffc72c; }
+    .sports-cashback-copy p { color: #ffffff; }
+}
 
 /* ============================================================================
    CASINO TILES (28 Oct 2026)

@@ -10,7 +10,7 @@
  * Its other job is to exist at all: a service worker with a fetch handler is what
  * makes the browser offer "Install app" / "Add to Home Screen".
  */
-const VERSION = 'v1';
+const VERSION = 'v2';
 const ASSETS = `lucy-assets-${VERSION}`;
 const SHELL = `lucy-shell-${VERSION}`;
 const OFFLINE_URL = '/offline.html';
@@ -58,9 +58,15 @@ self.addEventListener('fetch', (event) => {
 
     if (!sameOrigin || NEVER_CACHE.test(url.pathname) || !CACHEABLE.test(url.pathname)) return;
 
-    /* Versioned static asset: serve the cached copy, and refresh it in the background. */
+    /* Versioned static asset (?v=<filemtime>): cache-first so repeat navigations
+       never re-download CSS/JS/images from the app server. Unversioned assets fall
+       back to stale-while-revalidate. */
+    const isVersioned = url.searchParams.has('v');
     event.respondWith(
         caches.open(ASSETS).then((cache) => cache.match(request).then((cached) => {
+            if (cached && isVersioned) {
+                return cached;
+            }
             const network = fetch(request).then((response) => {
                 if (response && response.ok && response.type === 'basic') {
                     cache.put(request, response.clone());

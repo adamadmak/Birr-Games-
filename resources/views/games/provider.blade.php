@@ -4,10 +4,23 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>{{ $game->title }} — Vamoseone</title>
-    <script src="https://telegram.org/js/telegram-web-app.js?v=8.0"></script>
+    <script>
+        (function () {
+            var inside = false;
+            try { inside = sessionStorage.getItem('tg-webapp') === '1'; } catch (e) {}
+            if (!inside && (/tgWebApp/.test(location.hash) || /tgWebApp/.test(location.search) || window.TelegramWebviewProxy || window.TelegramWebviewProxyProto || (window.parent !== window && /telegram/i.test(document.referrer)))) {
+                inside = true;
+                try { sessionStorage.setItem('tg-webapp', '1'); } catch (e) {}
+            }
+            if (inside) {
+                document.documentElement.classList.add('in-telegram');
+                document.write('<script src="https://telegram.org/js/telegram-web-app.js?v=8.0"><\/script>');
+            }
+        })();
+    </script>
     <style>
         *, *::before, *::after { margin:0; padding:0; box-sizing:border-box; }
-        html, body { width:100%; height:100%; overflow:hidden; background:#000; color:#f8fafc; font-family:Inter,ui-sans-serif,system-ui,-apple-system,sans-serif; }
+        html, body { width:100%; height:100%; overflow:hidden; background:#000; color:#f8fafc; font-family:Urbanist,ui-sans-serif,system-ui,-apple-system,sans-serif; }
 
         .game-layout {
             display:flex;
@@ -25,13 +38,15 @@
             display:flex;
             align-items:center;
             justify-content:space-between;
-            /* 85px left offset to clear Telegram's native Close (X) button */
-            /* 75px right offset to clear Telegram's native (v / :) buttons */
-            padding:0 75px 0 85px;
+            padding:0 12px;
             background:#0d131d;
             border-bottom:1px solid rgba(255,255,255,.1);
             z-index:100;
             user-select:none;
+        }
+        /* Only offset for Telegram's native overlay buttons when inside Telegram. */
+        html.in-telegram .game-bar {
+            padding:0 75px 0 85px;
         }
 
         /* Left: Back button */

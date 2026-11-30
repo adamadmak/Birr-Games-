@@ -12,8 +12,10 @@ abstract class TestCase extends BaseTestCase
 
         // The money services memoise their table checks and the settings model
         // caches every row; a fresh in-memory database per test needs both forgotten.
+        \App\Support\TableGuard::flush();
         \App\Services\BonusPlay::reset();
         \App\Services\DepositBonusService::resetTableCheck();
+        \App\Services\SportsCashbackService::resetTableCheck();
         \App\Models\PlatformSetting::flushValueCache();
     }
 

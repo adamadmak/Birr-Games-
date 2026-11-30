@@ -55,6 +55,8 @@ final class LedgerMethod
         'game' => ['Game', 'An in-house game stake or payout.'],
         'bigbang' => ['BigBang', 'A provider game stake or payout.'],
         'winhouse' => ['Sportsbook', 'A sportsbook stake or payout.'],
+        'sports_cashback' => ['Sportsbook cashback', 'Play-only cashback credited from settled real-cash sportsbook losses.'],
+        'deposit_bonus' => ['Deposit bonus', 'Play-only bonus credited on an approved deposit.'],
     ];
 
     public static function label(?string $method): string

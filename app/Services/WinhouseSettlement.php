@@ -35,11 +35,7 @@ final class WinhouseSettlement
 
     public static function available(): bool
     {
-        try {
-            return Schema::hasTable('winhouse_transactions');
-        } catch (\Throwable) {
-            return false;
-        }
+        return \App\Support\TableGuard::has('winhouse_transactions');
     }
 
     /** The wallet row for this ticket's stake, or null when the stake never reached us. */

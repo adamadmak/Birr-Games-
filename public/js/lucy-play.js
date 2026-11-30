@@ -36,11 +36,14 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-    const menuToggle = document.querySelector('[data-menu-toggle]');
+    const menuToggles = document.querySelectorAll('[data-menu-toggle]');
     const menu = document.querySelector('[data-menu]');
 
-    menuToggle?.addEventListener('click', () => {
-        menu?.classList.toggle('open');
+    menuToggles.forEach((toggle) => {
+        toggle.addEventListener('click', () => {
+            const isOpen = menu?.classList.toggle('open') ?? false;
+            menuToggles.forEach((btn) => btn.setAttribute('aria-expanded', String(isOpen)));
+        });
     });
 
     const playerMenuToggles = document.querySelectorAll('[data-player-menu-toggle]');
@@ -70,7 +73,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
     // A drawer left open while the viewport grows into the desktop layout would
     // keep the body locked with no visible way to close it.
-    window.matchMedia('(min-width: 701px)').addEventListener('change', (event) => {
+    window.matchMedia('(min-width: 981px)').addEventListener('change', (event) => {
         if (event.matches) closePlayerSidebar();
     });
 
