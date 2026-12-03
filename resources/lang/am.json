@@ -537,5 +537,8 @@
     "Payment slip screenshot": "የክፍያ ደረሰኝ ቅጽበታዊ ገጽ እይታ",
     "After you transfer the money, upload a screenshot of the payment slip. It is required: your agent checks it before crediting your wallet.": "ገንዘቡን ካስተላለፉ በኋላ የክፍያ ደረሰኙን ቅጽበታዊ ገጽ እይታ ይስቀሉ። ግዴታ ነው፤ ወኪልዎ ቦርሳዎን ከመሙላቱ በፊት ይፈትሸዋል።",
     "Transfer the exact amount, then upload a screenshot of the payment slip.": "ትክክለኛውን መጠን ያስተላልፉ፣ ከዚያ የክፍያ ደረሰኙን ቅጽበታዊ ገጽ እይታ ይስቀሉ።",
-    ":amount to :bank via :agent. Continue to see the account details again and upload your payment slip.": ":amount ወደ :bank በ:agent በኩል። የሂሳብ ዝርዝሮቹን እንደገና ለማየት እና የክፍያ ደረሰኝዎን ለመስቀል ይቀጥሉ።"
+    ":amount to :bank via :agent. Continue to see the account details again and upload your payment slip.": ":amount ወደ :bank በ:agent በኩል። የሂሳብ ዝርዝሮቹን እንደገና ለማየት እና የክፍያ ደረሰኝዎን ለመስቀል ይቀጥሉ።",
+    "10% Cashback": "10% ካሽባክ",
+    "Sports Cashback": "የስፖርት ካሽባክ",
+    "Claim & Rules": "ይውሰዱ እና ደንቦች"
 }

@@ -34,6 +34,17 @@
     </section>
 
     @include('partials.win-ticker')
+
+    @php($cbCfg = app(\App\Services\SportsCashbackService::class)->config())
+    @if($cbCfg['enabled'])
+        @php($cbRate = rtrim(rtrim(number_format((float) $cbCfg['rate_pct'], 2, '.', ''), '0'), '.'))
+        <a class="sportsbook-cashback-bar" href="{{ route('sports-cashback.index') }}" data-testid="sportsbook-cashback-bar">
+            <span class="sportsbook-cashback-pill">{{ $cbRate }}% DAILY CASHBACK</span>
+            <span class="sportsbook-cashback-copy">Lose on sports? Get {{ $cbRate }}% back daily (min {{ \App\Support\Money::format($cbCfg['min_net_loss'], 0) }} · up to {{ $cbCfg['max_payout'] > 0 ? \App\Support\Money::format($cbCfg['max_payout'], 0) : 'Unlimited' }}) in {{ $cbCfg['credit_as_real'] ? 'Real Balance' : 'Bonus' }}.</span>
+            <span class="sportsbook-cashback-cta">{{ __('Claim & Rules') }} &rarr;</span>
+        </a>
+    @endif
+
     @include('partials.sports-cashback-card')
 
     {{-- Phones: one thing at a time. The switch shows the book or the casino

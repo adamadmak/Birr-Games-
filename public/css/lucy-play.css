@@ -4288,7 +4288,59 @@ html:lang(am) :is(h1, h2, h3, .page-intro h1, .prose-page > h1, .hero-copy h1, .
 .sports-booking-hint ol { margin: 8px 0 2px; padding-left: 20px; display: grid; gap: 4px; }
 .sports-booking-hint :lang(am), :lang(am) .sports-booking-hint { line-height: 1.6; letter-spacing: normal; }
 
-/* ===== Sportsbook Cashback Card ===== */
+/* ===== Sportsbook Cashback Banner & Card ===== */
+.sportsbook-cashback-bar {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    margin: 0 0 12px;
+    padding: 9px 16px;
+    border-radius: 14px;
+    text-decoration: none;
+    background: linear-gradient(90deg, rgba(11, 26, 69, .95), rgba(15, 63, 166, .92), rgba(11, 26, 69, .95));
+    border: 1px solid rgba(255, 199, 44, .34);
+    color: #f0f5ff;
+    font-size: 12.5px;
+    transition: background .15s ease, border-color .15s ease;
+}
+.sportsbook-cashback-bar:hover {
+    background: linear-gradient(90deg, rgba(15, 39, 102, .98), rgba(29, 95, 224, .95), rgba(15, 39, 102, .98));
+    border-color: rgba(255, 199, 44, .58);
+}
+.sportsbook-cashback-pill {
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: linear-gradient(135deg, #ffd44d, #ffc72c);
+    color: #161000;
+    font-size: 10.5px;
+    font-weight: 800;
+    letter-spacing: .05em;
+    white-space: nowrap;
+}
+.sportsbook-cashback-copy {
+    color: rgba(235, 242, 255, .92);
+    font-weight: 600;
+}
+.sportsbook-cashback-cta {
+    color: #ffd44d;
+    font-weight: 800;
+    white-space: nowrap;
+}
+.promo-card.promo-cashback {
+    background:
+        radial-gradient(280px 180px at 88% 12%, rgba(255, 199, 44, .24), transparent 72%),
+        linear-gradient(145deg, #0f3fa6, #09183f 72%);
+    border-color: rgba(255, 199, 44, .36);
+}
+.promo-card.promo-cashback > span {
+    color: #ffd44d;
+}
+.promo-card.promo-cashback a {
+    color: #ffd44d;
+}
+:where(.sportsbook-cashback-bar):active { scale: .99; }
+
 .sports-cashback-card {
     display: flex;
     align-items: center;
@@ -4334,6 +4386,12 @@ html:lang(am) :is(h1, h2, h3, .page-intro h1, .prose-page > h1, .hero-copy h1, .
     color: #b9f6d2;
 }
 @media (max-width: 700px) {
+    .sportsbook-cashback-bar {
+        justify-content: space-between;
+        margin: 8px 10px;
+        padding: 8px 14px;
+    }
+    .sportsbook-cashback-copy { display: none; }
     .sports-cashback-card {
         flex-direction: column;
         align-items: stretch;
@@ -4345,10 +4403,13 @@ html:lang(am) :is(h1, h2, h3, .page-intro h1, .prose-page > h1, .hero-copy h1, .
     .sports-cashback-action form { width: 100%; }
 }
 @media (prefers-reduced-transparency: reduce) {
+    .sportsbook-cashback-bar,
     .sports-cashback-card { background: #0c1f52; }
 }
 @media (prefers-contrast: more) {
+    .sportsbook-cashback-bar,
     .sports-cashback-card { border-color: #ffc72c; }
+    .sportsbook-cashback-copy,
     .sports-cashback-copy p { color: #ffffff; }
 }
 

@@ -1,77 +1,47 @@
 <?php
 
-use App\Models\SportsCashbackGrant;
+use App\Models\PlatformSetting;
+use App\Models\SportCashbackClaim;
 use App\Models\User;
 use App\Models\WalletTransaction;
 use App\Models\WinhouseTransaction;
 use App\Services\SportsCashbackService;
 use App\Services\WalletReconciliationService;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Validation\ValidationException;
 
-function enableCashback(array $overrides = []): void
-{
-    $defaults = [
-        'winhouse_iframe_key' => 'test_iframe_key',
-        'winhouse_api_key' => 'test_api_key',
-        'sports_cashback_enabled' => '1',
-        'sports_cashback_period' => 'daily',
-        'sports_cashback_percent' => '10',
-        'sports_cashback_min_loss' => '100',
-        'sports_cashback_max_amount' => '5000',
-        'sports_cashback_daily_budget' => '0',
-        'sports_cashback_valid_days' => '7',
-        'sports_cashback_auto_payout' => '0',
-    ];
-
-    foreach (array_merge($defaults, $overrides) as $key => $val) {
-        \App\Models\PlatformSetting::query()->updateOrCreate(['key' => $key], ['value' => (string) $val]);
-    }
-    \App\Models\PlatformSetting::flushValueCache();
-}
-
-function recordBet(User $user, string $ticketId, float $amount, float $withdrawableDebit, Carbon $at): WinhouseTransaction
+function recordSportsTx(User $user, string $action, string $ticketId, float $amount, Carbon $at, array $metadata = []): WinhouseTransaction
 {
     $tx = WinhouseTransaction::create([
-        'provider_transaction_id' => 'bet-'.$ticketId.'-'.uniqid(),
-        'action' => 'bet',
+        'provider_transaction_id' => $action.'-'.$ticketId.'-'.uniqid(),
+        'action' => $action,
         'user_id' => $user->id,
         'ticket_id' => $ticketId,
         'amount' => $amount,
         'currency' => 'ETB',
         'response_balance' => (float) $user->credits,
-        'payload_hash' => hash('sha256', $ticketId),
-        'metadata' => ['withdrawable_debit' => $withdrawableDebit],
+        'payload_hash' => hash('sha256', $action.'-'.$ticketId.'-'.uniqid()),
+        'metadata' => $metadata,
     ]);
     $tx->forceFill(['created_at' => $at, 'updated_at' => $at])->save();
 
     return $tx;
 }
 
-function recordWin(User $user, string $ticketId, float $amount, float $bonusKept, Carbon $at): WinhouseTransaction
-{
-    $tx = WinhouseTransaction::create([
-        'provider_transaction_id' => 'win-'.$ticketId.'-'.uniqid(),
-        'action' => 'win',
-        'user_id' => $user->id,
-        'ticket_id' => $ticketId,
-        'amount' => $amount,
-        'currency' => 'ETB',
-        'response_balance' => (float) $user->credits,
-        'payload_hash' => hash('sha256', 'win-'.$ticketId),
-        'metadata' => ['bonus_kept' => $bonusKept],
-    ]);
-    $tx->forceFill(['created_at' => $at, 'updated_at' => $at])->save();
+it('uses 10% daily cashback defaults and credits real withdrawable balance with ledger parity', function () {
+    $service = app(SportsCashbackService::class);
+    $cfg = $service->config();
 
-    return $tx;
-}
-
-it('calculates real-cash settled net loss and credits play-only cashback with ledger parity', function () {
-    enableCashback(['sports_cashback_period' => 'daily', 'sports_cashback_percent' => '10']);
+    expect($cfg['enabled'])->toBeTrue();
+    expect($cfg['rate_pct'])->toBe(10.0);
+    expect($cfg['min_net_loss'])->toBe(200.0);
+    expect($cfg['max_payout'])->toBe(2000.0);
+    expect($cfg['credit_as_real'])->toBeTrue();
+    expect($cfg['claim_window_days'])->toBe(7);
 
     $user = player(credits: 500, withdrawable: 500);
-    // Opening balance ledger row so WalletReconciliationService sees a balanced wallet.
     WalletTransaction::create([
         'ledger_key' => 'opening-'.$user->id,
         'user_id' => $user->id,
@@ -84,183 +54,191 @@ it('calculates real-cash settled net loss and credits play-only cashback with le
     ]);
 
     $yesterday = now()->subDay()->setTime(14, 0);
-    // Ticket 1: 600 real-cash bet, lost
-    recordBet($user, 'T1', 600, 600, $yesterday);
-    // Ticket 2: 400 real-cash bet, won 200 (net loss 200)
-    recordBet($user, 'T2', 400, 400, $yesterday);
-    recordWin($user, 'T2', 200, 0, $yesterday->copy()->addHours(2));
-    // Ticket 3: 500 pure bonus bet (withdrawable_debit = 0), lost -> must NOT count
-    recordBet($user, 'T3', 500, 0, $yesterday);
-    // Ticket 4: 1000 real-cash bet, still OPEN -> must NOT count
-    recordBet($user, 'T4', 1000, 1000, $yesterday);
+    // Settled bets: 1,000 + 500 = 1,500; won 200; void 100 -> net loss 1,200 -> 10% = 120 ETB
+    recordSportsTx($user, 'bet', 'T1', 1000, $yesterday);
+    recordSportsTx($user, 'bet', 'T2', 500, $yesterday);
+    recordSportsTx($user, 'win', 'T2', 200, $yesterday->copy()->addHour());
+    recordSportsTx($user, 'void', 'T1', 100, $yesterday->copy()->addHours(2));
+    // Open bet explicitly flagged open in callback metadata must be excluded
+    recordSportsTx($user, 'bet', 'T3', 1000, $yesterday, ['callback' => ['status' => 'open']]);
 
-    Http::fake([
-        '*/tenant/api/tickets*' => Http::response([
-            'total' => 4,
-            'tickets' => [
-                ['ticket_id' => 'T1', 'player_id' => 'player_'.$user->id, 'status' => 'lost', 'stake' => 600, 'payout' => 0],
-                ['ticket_id' => 'T2', 'player_id' => 'player_'.$user->id, 'status' => 'won', 'stake' => 400, 'payout' => 200],
-                ['ticket_id' => 'T3', 'player_id' => 'player_'.$user->id, 'status' => 'lost', 'stake' => 500, 'payout' => 0],
-                ['ticket_id' => 'T4', 'player_id' => 'player_'.$user->id, 'status' => 'open', 'stake' => 1000, 'payout' => 0],
-            ],
-        ]),
-    ]);
-
-    // Expected real-cash settled net loss: (600 + 400) - 200 = 800 ETB -> 10% = 80 ETB play-only
     $this->actingAs($user)
-        ->post(route('player.sports-cashback.claim'))
+        ->post(route('sports-cashback.claim'), ['period_date' => $yesterday->toDateString()])
         ->assertRedirect()
         ->assertSessionHas('status');
 
     $user->refresh();
-    expect((float) $user->credits)->toBe(580.0);
-    expect((float) $user->withdrawable_balance)->toBe(500.0);
+    expect((float) $user->credits)->toBe(620.0);
+    expect((float) $user->withdrawable_balance)->toBe(620.0);
 
-    $grant = SportsCashbackGrant::query()->where('user_id', $user->id)->first();
-    expect($grant)->not->toBeNull();
-    expect((float) $grant->net_loss)->toBe(800.0);
-    expect((float) $grant->amount)->toBe(80.0);
+    $claim = SportCashbackClaim::query()->where('user_id', $user->id)->first();
+    expect($claim)->not->toBeNull();
+    expect((float) $claim->net_loss)->toBe(1200.0);
+    expect((float) $claim->cashback_amount)->toBe(120.0);
+    expect($claim->isRealBalance())->toBeTrue();
 
     // Ledger parity check via WalletReconciliationService
     $reconcile = app(WalletReconciliationService::class)->inspect();
     expect($reconcile['balance_mismatches'])->toBeEmpty();
     expect($reconcile['invalid_withdrawable'])->toBeEmpty();
 
-    // Idempotency: claiming a second time for the same period is refused
+    // Idempotency: claiming the same day twice is refused
     $this->actingAs($user)
-        ->post(route('player.sports-cashback.claim'))
-        ->assertRedirect()
-        ->assertSessionHas('error');
+        ->post(route('sports-cashback.claim'), ['period_date' => $yesterday->toDateString()])
+        ->assertSessionHasErrors('cashback');
 
-    $user->refresh();
-    expect((float) $user->credits)->toBe(580.0);
-    expect(SportsCashbackGrant::query()->where('user_id', $user->id)->count())->toBe(1);
+    expect((float) $user->fresh()->credits)->toBe(620.0);
+    expect(SportCashbackClaim::query()->where('user_id', $user->id)->count())->toBe(1);
 });
 
-it('excludes agent shop counter accounts from sportsbook cashback', function () {
-    enableCashback();
+it('rejects open-day claims and excludes agent shop counter accounts', function () {
+    $player = player(credits: 1000, withdrawable: 1000);
     $shop = player(credits: 1000, withdrawable: 1000, attributes: ['member_type' => 'shop', 'username' => 'shop_agent_1']);
-    recordBet($shop, 'SHOP1', 500, 500, now()->subDay()->setTime(12, 0));
 
-    Http::fake([
-        '*/tenant/api/tickets*' => Http::response([
-            'total' => 1,
-            'tickets' => [
-                ['ticket_id' => 'SHOP1', 'player_id' => 'player_'.$shop->id, 'status' => 'lost', 'stake' => 500, 'payout' => 0],
-            ],
-        ]),
-    ]);
+    $today = now();
+    $yesterday = now()->subDay()->setTime(12, 0);
+
+    recordSportsTx($player, 'bet', 'TODAY1', 500, $today);
+    recordSportsTx($shop, 'bet', 'SHOP1', 500, $yesterday);
 
     $service = app(SportsCashbackService::class);
-    expect($service->summaryFor($shop))->toBeNull();
-    expect($service->claim($shop, 'auto'))->toBeNull();
+
+    // Open-day (today) claim must throw ValidationException
+    expect(fn () => $service->claimForDate($player, $today))
+        ->toThrow(ValidationException::class);
+
+    // Shop counter account must never appear in eligible preview or be claimable
+    $preview = $service->eligibleSummaryForDate($yesterday->copy()->startOfDay());
+    $candidateIds = array_map(fn (array $c) => $c['user']->id, $preview['candidates']);
+    expect($candidateIds)->not->toContain($shop->id);
+
+    expect(fn () => $service->claimForDate($shop, $yesterday))
+        ->toThrow(ValidationException::class);
     expect((float) $shop->fresh()->credits)->toBe(1000.0);
 });
 
-it('respects max cap, min loss, and runs auto-payout idempotently', function () {
-    enableCashback([
-        'sports_cashback_percent' => '10',
-        'sports_cashback_min_loss' => '200',
-        'sports_cashback_max_amount' => '150',
-        'sports_cashback_auto_payout' => '1',
+it('enforces min loss, daily cap, bonus-only batch payout, and artisan command idempotency', function () {
+    $this->setting('sport_cashback_real_balance', '0');
+
+    $highRoller = player(credits: 0, withdrawable: 0);
+    $lowLoss = player(credits: 0, withdrawable: 0);
+    $superAdmin = User::factory()->create([
+        'role' => User::ROLE_ADMIN,
+        'admin_role' => User::ADMIN_ROLE_SUPER,
+        'active' => true,
     ]);
 
-    $bigLoser = player(credits: 0, withdrawable: 0);
-    $smallLoser = player(credits: 0, withdrawable: 0);
     $yesterday = now()->subDay()->setTime(15, 0);
-
-    recordBet($bigLoser, 'BIG1', 3000, 3000, $yesterday); // 10% = 300 -> capped at 150
-    recordBet($smallLoser, 'SM1', 150, 150, $yesterday); // below min_loss 200 -> 0
-
-    Http::fake([
-        '*/tenant/api/tickets*' => function ($request) use ($bigLoser, $smallLoser) {
-            $pid = $request['player_id'] ?? '';
-            if ($pid === 'player_'.$bigLoser->id) {
-                return Http::response(['total' => 1, 'tickets' => [['ticket_id' => 'BIG1', 'player_id' => $pid, 'status' => 'lost', 'stake' => 3000, 'payout' => 0]]]);
-            }
-
-            return Http::response(['total' => 1, 'tickets' => [['ticket_id' => 'SM1', 'player_id' => $pid, 'status' => 'lost', 'stake' => 150, 'payout' => 0]]]);
-        },
-    ]);
+    // 25,000 loss -> 10% = 2,500 -> capped at 2,000 ETB
+    recordSportsTx($highRoller, 'bet', 'HIGH1', 25000, $yesterday);
+    // 150 loss -> below 200 ETB threshold -> ineligible
+    recordSportsTx($lowLoss, 'bet', 'LOW1', 150, $yesterday);
 
     $service = app(SportsCashbackService::class);
-    $first = $service->runAutoPayout();
-    expect($first['paid'])->toBe(1);
-    expect($first['total'])->toBe(150.0);
-    expect((float) $bigLoser->fresh()->credits)->toBe(150.0);
-    expect((float) $bigLoser->fresh()->withdrawable_balance)->toBe(0.0);
-    expect((float) $smallLoser->fresh()->credits)->toBe(0.0);
+    $batch = $service->issueBatchForDate($yesterday->copy()->startOfDay(), SportCashbackClaim::SOURCE_ADMIN_BATCH, $superAdmin);
 
-    // Second run pays nobody again
-    $second = $service->runAutoPayout();
-    expect($second['paid'])->toBe(0);
+    expect($batch['issued_count'])->toBe(1);
+    expect($batch['total_paid'])->toBe(2000.0);
+
+    $highRoller->refresh();
+    expect((float) $highRoller->credits)->toBe(2000.0);
+    expect((float) $highRoller->withdrawable_balance)->toBe(0.0);
+    expect((float) $lowLoss->fresh()->credits)->toBe(0.0);
+
+    $claim = SportCashbackClaim::query()->where('user_id', $highRoller->id)->first();
+    expect($claim)->not->toBeNull();
+    expect($claim->isRealBalance())->toBeFalse();
+    expect($claim->source)->toBe(SportCashbackClaim::SOURCE_ADMIN_BATCH);
+    expect((int) $claim->issued_by_user_id)->toBe($superAdmin->id);
+
+    // Artisan command on already-settled date is idempotent (0 new payouts)
+    $exitCode = Artisan::call('sports:issue-cashback', ['--date' => $yesterday->toDateString()]);
+    expect($exitCode)->toBe(0);
+    expect(Artisan::output())->toContain('issued to 0 player(s)');
 });
 
-it('expires overdue cashback removing only play-only credit and never withdrawable cash', function () {
-    enableCashback();
-    $user = player(credits: 250, withdrawable: 200); // only 50 play-only left
-
-    $grant = SportsCashbackGrant::create([
-        'user_id' => $user->id,
-        'period_key' => 'daily:2026-10-01',
-        'period_start' => now()->subDays(10),
-        'period_end' => now()->subDays(9),
-        'real_staked' => 1000,
-        'real_returned' => 0,
-        'net_loss' => 1000,
-        'percent' => 10,
-        'amount' => 100,
-        'status' => SportsCashbackGrant::STATUS_ACTIVE,
-        'source' => 'player',
-        'expires_at' => now()->subMinute(),
+it('renders player hub, sportsbook cashback bar, promotions card, and enforces admin RBAC', function () {
+    $player = player(credits: 100, withdrawable: 100);
+    $superAdmin = User::factory()->create([
+        'role' => User::ROLE_ADMIN,
+        'admin_role' => User::ADMIN_ROLE_SUPER,
+        'active' => true,
+    ]);
+    $supportAdmin = User::factory()->create([
+        'role' => User::ROLE_ADMIN,
+        'admin_role' => User::ADMIN_ROLE_SUPPORT,
+        'active' => true,
     ]);
 
-    $closed = app(SportsCashbackService::class)->expireDue();
-    expect($closed)->toBe(1);
+    // Guest player hub
+    $this->get(route('sports-cashback.index'))
+        ->assertOk()
+        ->assertSee('Lose on Sports?')
+        ->assertSee('አማርኛ')
+        ->assertSee('Cashback Calculator');
 
-    $user->refresh();
-    expect((float) $user->credits)->toBe(200.0);
-    expect((float) $user->withdrawable_balance)->toBe(200.0);
-    expect($grant->fresh()->status)->toBe(SportsCashbackGrant::STATUS_EXPIRED);
-    expect((float) $grant->fresh()->forfeited)->toBe(50.0);
+    // Authenticated player hub
+    $this->actingAs($player)
+        ->get(route('sports-cashback.index'))
+        ->assertOk()
+        ->assertSee("Today's Live Sports Progress", escape: false)
+        ->assertSee('Your Sports Cashback History');
+
+    // Promotions card & sportsbook top banner bar
+    $this->get(route('promotions'))
+        ->assertOk()
+        ->assertSee('Sport CashBack 10% Daily');
+
+    $this->get(route('sportsbook'))
+        ->assertOk()
+        ->assertSee('10% DAILY CASHBACK');
+
+    // Admin settlement desk RBAC
+    $this->actingAs($superAdmin)
+        ->get(route('admin.sports-cashback.index'))
+        ->assertOk()
+        ->assertSee('Daily Sports Cashback');
+
+    $this->actingAs($supportAdmin)
+        ->get(route('admin.sports-cashback.index'))
+        ->assertForbidden();
+
+    // Update rules from Admin settlement desk
+    $this->actingAs($superAdmin)
+        ->put(route('admin.sports-cashback.update'), [
+            'sport_cashback_enabled' => '1',
+            'sport_cashback_real_balance' => '0',
+            'sport_cashback_rate_pct' => '12.5',
+            'sport_cashback_min_loss' => '250',
+            'sport_cashback_max_payout' => '3000',
+            'sport_cashback_claim_days' => '10',
+        ])
+        ->assertRedirect();
+
+    $cfg = app(SportsCashbackService::class)->config();
+    expect($cfg['enabled'])->toBeTrue();
+    expect($cfg['credit_as_real'])->toBeFalse();
+    expect($cfg['rate_pct'])->toBe(12.5);
+    expect($cfg['min_net_loss'])->toBe(250.0);
+    expect($cfg['max_payout'])->toBe(3000.0);
+    expect($cfg['claim_window_days'])->toBe(10);
+
+    // Unified Configuration → Sports Cashback tab works too
+    $this->actingAs($superAdmin)
+        ->get(route('admin.settings.index', ['tab' => 'cashback']))
+        ->assertOk()
+        ->assertSee('Daily Sports Cashback');
 });
 
-it('survives a missing sports_cashback_grants table gracefully', function () {
-    Schema::dropIfExists('sports_cashback_grants');
+it('survives a missing sport_cashback_claims table gracefully', function () {
+    Schema::dropIfExists('sport_cashback_claims');
     SportsCashbackService::resetTableCheck();
 
     $user = player(credits: 100, withdrawable: 100);
-    expect(SportsCashbackService::tablesReady())->toBeFalse();
-    expect(app(SportsCashbackService::class)->summaryFor($user))->toBeNull();
-});
+    $service = app(SportsCashbackService::class);
 
-it('lets a super admin configure sportsbook cashback from the settings tab', function () {
-    $admin = User::factory()->create(['role' => User::ROLE_ADMIN, 'admin_role' => User::ADMIN_ROLE_SUPER, 'active' => true]);
-
-    $this->actingAs($admin)
-        ->get(route('admin.settings.index', ['tab' => 'cashback']))
-        ->assertOk()
-        ->assertSee('Sportsbook Cashback');
-
-    $this->actingAs($admin)
-        ->put(route('admin.settings.update'), [
-            'section' => 'cashback',
-            'sports_cashback_enabled' => '1',
-            'sports_cashback_period' => 'weekly',
-            'sports_cashback_percent' => '12.5',
-            'sports_cashback_min_loss' => '250',
-            'sports_cashback_max_amount' => '3000',
-            'sports_cashback_daily_budget' => '50000',
-            'sports_cashback_valid_days' => '14',
-            'sports_cashback_auto_payout' => '1',
-        ])
-        ->assertRedirect(route('admin.settings.index', ['tab' => 'cashback']));
-
-    $settings = app(SportsCashbackService::class)->settings();
-    expect($settings['enabled'])->toBeTrue();
-    expect($settings['period'])->toBe('weekly');
-    expect($settings['percent'])->toBe(12.5);
-    expect($settings['min_loss'])->toBe(250.0);
-    expect($settings['max_amount'])->toBe(3000.0);
-    expect($settings['auto_payout'])->toBeTrue();
+    expect($service->hasSchema())->toBeFalse();
+    $summary = $service->summaryFor($user);
+    expect($summary['has_schema'])->toBeFalse();
+    expect($summary['claimable_days'])->toBe([]);
 });

@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\PlatformSetting;
+use App\Models\SportCashbackClaim;
 use App\Models\SportsCashbackGrant;
 use App\Models\User;
 use App\Models\WalletTransaction;
@@ -11,138 +12,75 @@ use App\Support\Money;
 use App\Support\TableGuard;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
-use RuntimeException;
+use Illuminate\Validation\ValidationException;
 
 /**
- * Periodic Sportsbook (WinHouse) Cashback.
+ * Daily Sports Betting Cashback Engine (10% Daily Net-Loss Cashback).
  *
- * Pays a configured percentage of a player's real-cash settled net sportsbook
- * losses for the most recently completed period (yesterday for `daily`, or the
- * previous Mon–Sun week for `weekly`).
- *
- * Financial invariants:
- *   - Real-cash stakes only: reads `metadata.withdrawable_debit` on WinHouse
- *     `bet` rows so play-only bonus or previous cashback can never farm more cashback.
- *   - Settled tickets only: WinHouse sends no `lose` callback, so bets without
- *     a local `win` or `void` row are verified as `lost` via WinhouseTicketsClient
- *     before counting toward net loss — open/pending bets are excluded.
- *   - Excludes agent walk-in counter accounts (`member_type === 'shop'`) and
- *     inactive accounts.
- *   - Credited as play-only bonus credit (`users.credits` only, never
- *     `withdrawable_balance`), protected by `BonusPlay` on subsequent bets, with
- *     a matching `wallet_transactions` row (`method = 'sports_cashback'`) to keep
- *     `WalletReconciliationService` parity.
- *   - One grant per `(user_id, period_key)` enforced by DB unique constraint and
- *     `lockForUpdate()` on the player row.
- *   - Survives missing tables cleanly before migrations are applied.
+ * - Accounts over `winhouse_transactions` (bets, wins, and voids) for each calendar day.
+ * - Excludes agent walk-in counter accounts (`member_type === 'shop'`) and inactive accounts.
+ * - Atomic row-locked payouts with idempotent `WalletTransaction::ledger_key` and
+ *   unique `(user_id, period_date)` claim protection.
+ * - Real Withdrawable Balance credit (0x wagering) by default, configurable by Admin
+ *   to Bonus Balance (`credits` only).
+ * - Both 1-click Player Self-Claim (for closed days within the claim window) and
+ *   1-click Admin Daily Batch / Scheduled Artisan Command payout.
+ * - Survives missing tables cleanly before migrations are applied.
  */
 class SportsCashbackService
 {
-    public const LEDGER_PREFIX = 'sports-cashback-';
+    public const DEFAULT_RATE_PCT = 10.0;
+    public const DEFAULT_MIN_NET_LOSS = 200.0;
+    public const DEFAULT_MAX_PAYOUT = 2000.0;
+    public const DEFAULT_CLAIM_WINDOW_DAYS = 7;
 
-    private static ?bool $ready = null;
+    private static ?bool $schemaReady = null;
 
-    public function __construct(
-        private readonly WinhouseTicketsClient $ticketsClient,
-    ) {}
+    /**
+     * Live administrator-configurable rules.
+     *
+     * @return array{
+     *   enabled: bool,
+     *   rate_pct: float,
+     *   min_net_loss: float,
+     *   max_payout: float,
+     *   credit_as_real: bool,
+     *   claim_window_days: int
+     * }
+     */
+    public function config(): array
+    {
+        return [
+            'enabled' => PlatformSetting::valueFor('sport_cashback_enabled', '1') === '1',
+            'rate_pct' => max(0.0, min(50.0, (float) PlatformSetting::valueFor('sport_cashback_rate_pct', self::DEFAULT_RATE_PCT))),
+            'min_net_loss' => max(0.0, (float) PlatformSetting::valueFor('sport_cashback_min_loss', self::DEFAULT_MIN_NET_LOSS)),
+            'max_payout' => max(0.0, (float) PlatformSetting::valueFor('sport_cashback_max_payout', self::DEFAULT_MAX_PAYOUT)),
+            'credit_as_real' => PlatformSetting::valueFor('sport_cashback_real_balance', '1') === '1',
+            'claim_window_days' => max(1, min(30, (int) PlatformSetting::valueFor('sport_cashback_claim_days', self::DEFAULT_CLAIM_WINDOW_DAYS))),
+        ];
+    }
+
+    public function hasSchema(): bool
+    {
+        return self::tablesReady();
+    }
 
     public static function tablesReady(): bool
     {
-        if (self::$ready === null) {
-            self::$ready = TableGuard::has('sports_cashback_grants')
-                && TableGuard::has('winhouse_transactions');
+        if (self::$schemaReady === null) {
+            self::$schemaReady = TableGuard::has('sport_cashback_claims');
         }
 
-        return self::$ready;
+        return self::$schemaReady;
     }
 
     public static function resetTableCheck(): void
     {
-        self::$ready = null;
+        self::$schemaReady = null;
+        TableGuard::flush('sport_cashback_claims');
         TableGuard::flush('sports_cashback_grants');
+        TableGuard::flush('winhouse_transactions');
     }
-
-    /* ------------------------------------------------------------------ */
-    /* Settings                                                            */
-    /* ------------------------------------------------------------------ */
-
-    /**
-     * @return array{
-     *   enabled: bool,
-     *   period: 'daily'|'weekly',
-     *   percent: float,
-     *   min_loss: float,
-     *   max_amount: float,
-     *   daily_budget: float,
-     *   valid_days: int,
-     *   auto_payout: bool
-     * }
-     */
-    public function settings(): array
-    {
-        $period = (string) PlatformSetting::valueFor('sports_cashback_period', 'weekly');
-
-        return [
-            'enabled' => (bool) (int) PlatformSetting::valueFor('sports_cashback_enabled', 0),
-            'period' => $period === 'daily' ? 'daily' : 'weekly',
-            'percent' => max(0.0, min(50.0, (float) PlatformSetting::valueFor('sports_cashback_percent', 10))),
-            'min_loss' => max(0.0, (float) PlatformSetting::valueFor('sports_cashback_min_loss', 100)),
-            'max_amount' => max(0.0, (float) PlatformSetting::valueFor('sports_cashback_max_amount', 5000)),
-            'daily_budget' => max(0.0, (float) PlatformSetting::valueFor('sports_cashback_daily_budget', 0)),
-            'valid_days' => max(0, (int) PlatformSetting::valueFor('sports_cashback_valid_days', 7)),
-            'auto_payout' => (bool) (int) PlatformSetting::valueFor('sports_cashback_auto_payout', 0),
-        ];
-    }
-
-    public function enabled(): bool
-    {
-        $settings = $this->settings();
-
-        return self::tablesReady() && $settings['enabled'] && $settings['percent'] > 0;
-    }
-
-    /* ------------------------------------------------------------------ */
-    /* Period window                                                       */
-    /* ------------------------------------------------------------------ */
-
-    /**
-     * The most recently completed period ready for cashback.
-     *
-     * @return array{key: string, label: string, start: Carbon, end: Carbon, period: 'daily'|'weekly'}
-     */
-    public function lastCompletedPeriod(?Carbon $now = null): array
-    {
-        $now = ($now ?? now())->copy();
-        $period = $this->settings()['period'];
-
-        if ($period === 'daily') {
-            $day = $now->copy()->subDay();
-
-            return [
-                'key' => 'daily:'.$day->format('Y-m-d'),
-                'label' => $day->format('M j, Y'),
-                'start' => $day->copy()->startOfDay(),
-                'end' => $day->copy()->endOfDay(),
-                'period' => 'daily',
-            ];
-        }
-
-        $start = $now->copy()->subWeek()->startOfWeek(Carbon::MONDAY)->startOfDay();
-        $end = $start->copy()->endOfWeek(Carbon::SUNDAY)->endOfDay();
-
-        return [
-            'key' => 'weekly:'.$start->format('o-\WW'),
-            'label' => $start->format('M j').' – '.$end->format('M j'),
-            'start' => $start,
-            'end' => $end,
-            'period' => 'weekly',
-        ];
-    }
-
-    /* ------------------------------------------------------------------ */
-    /* Calculation & Summary                                               */
-    /* ------------------------------------------------------------------ */
 
     public function isEligibleUser(User $user): bool
     {
@@ -152,421 +90,481 @@ class SportsCashbackService
     }
 
     /**
-     * Summary for the player UI (Sportsbook / My Bets). Safe to call on every
-     * page load: returns null when cashback is disabled or tables are missing.
+     * Calculate settled sports betting totals, net loss, and cashback amount for a player on one calendar day.
      *
-     * @return array<string, mixed>|null
+     * @return array{
+     *   period_date: string,
+     *   tickets_count: int,
+     *   total_staked: float,
+     *   total_won: float,
+     *   total_void: float,
+     *   net_loss: float,
+     *   rate_pct: float,
+     *   raw_cashback: float,
+     *   cashback_amount: float,
+     *   eligible: bool,
+     *   remaining_to_qualify: float,
+     *   progress_pct: int,
+     *   capped: bool
+     * }
      */
-    public function summaryFor(User $user, ?Carbon $now = null, bool $verifyWithProvider = true): ?array
+    public function dailyMetricsForUser(User $user, Carbon $date, ?array $config = null): array
     {
-        if (! $this->enabled() || ! $this->isEligibleUser($user)) {
-            return null;
+        $cfg = $config ?? $this->config();
+        $periodDate = $date->toDateString();
+
+        $totalStaked = 0.0;
+        $totalWon = 0.0;
+        $totalVoid = 0.0;
+        $ticketsCount = 0;
+
+        if ($this->isEligibleUser($user) && TableGuard::has('winhouse_transactions')) {
+            $start = $date->copy()->startOfDay();
+            $end = $date->copy()->endOfDay();
+
+            $bets = WinhouseTransaction::query()
+                ->where('user_id', $user->id)
+                ->where('action', 'bet')
+                ->whereBetween('created_at', [$start, $end])
+                ->get(['id', 'ticket_id', 'amount', 'metadata']);
+
+            // Exclude bets explicitly marked open in callback metadata
+            $settledBets = $bets->filter(function (WinhouseTransaction $bet): bool {
+                $cbStatus = strtolower((string) ($bet->metadata['callback']['status'] ?? ''));
+
+                return $cbStatus !== 'open';
+            });
+
+            $ticketsCount = $settledBets->count();
+            $totalStaked = round((float) $settledBets->sum('amount'), 2);
+
+            $ticketIds = $settledBets->pluck('ticket_id')->filter()->unique()->values();
+
+            if ($ticketIds->isNotEmpty()) {
+                $totalWon = round((float) WinhouseTransaction::query()
+                    ->where('user_id', $user->id)
+                    ->where('action', 'win')
+                    ->whereIn('ticket_id', $ticketIds)
+                    ->sum('amount'), 2);
+
+                $totalVoid = round((float) WinhouseTransaction::query()
+                    ->where('user_id', $user->id)
+                    ->where('action', 'void')
+                    ->whereIn('ticket_id', $ticketIds)
+                    ->sum('amount'), 2);
+            }
+
+            // Include any win/void rows on the same day that have no ticket_id
+            $unlinkedWon = (float) WinhouseTransaction::query()
+                ->where('user_id', $user->id)
+                ->where('action', 'win')
+                ->whereNull('ticket_id')
+                ->whereBetween('created_at', [$start, $end])
+                ->sum('amount');
+
+            $unlinkedVoid = (float) WinhouseTransaction::query()
+                ->where('user_id', $user->id)
+                ->where('action', 'void')
+                ->whereNull('ticket_id')
+                ->whereBetween('created_at', [$start, $end])
+                ->sum('amount');
+
+            $totalWon = round($totalWon + $unlinkedWon, 2);
+            $totalVoid = round($totalVoid + $unlinkedVoid, 2);
         }
 
-        $settings = $this->settings();
-        $window = $this->lastCompletedPeriod($now);
+        $netLoss = max(0.0, round($totalStaked - $totalWon - $totalVoid, 2));
+        $minLoss = $cfg['min_net_loss'];
+        $ratePct = $cfg['rate_pct'];
+        $maxPayout = $cfg['max_payout'];
 
-        $existing = SportsCashbackGrant::query()
-            ->where('user_id', $user->id)
-            ->where('period_key', $window['key'])
-            ->first();
+        $rawCashback = round($netLoss * ($ratePct / 100), 2);
+        $eligible = $cfg['enabled'] && $ratePct > 0 && $netLoss >= $minLoss && $rawCashback > 0;
+        $capped = $eligible && $maxPayout > 0 && $rawCashback > $maxPayout;
+        $cashbackAmount = $eligible
+            ? ($maxPayout > 0 ? min($maxPayout, $rawCashback) : $rawCashback)
+            : 0.0;
 
-        if ($existing) {
+        $remaining = max(0.0, round($minLoss - $netLoss, 2));
+        $progressPct = $minLoss > 0
+            ? (int) min(100, max(0, round(($netLoss / $minLoss) * 100)))
+            : ($netLoss > 0 ? 100 : 0);
+
+        return [
+            'period_date' => $periodDate,
+            'tickets_count' => $ticketsCount,
+            'total_staked' => $totalStaked,
+            'total_won' => $totalWon,
+            'total_void' => $totalVoid,
+            'net_loss' => $netLoss,
+            'rate_pct' => $ratePct,
+            'raw_cashback' => $rawCashback,
+            'cashback_amount' => round($cashbackAmount, 2),
+            'eligible' => $eligible,
+            'remaining_to_qualify' => $remaining,
+            'progress_pct' => $progressPct,
+            'capped' => $capped,
+        ];
+    }
+
+    /**
+     * Full Sports Cashback dashboard payload for a player (or guest if $user is null).
+     *
+     * @return array<string, mixed>
+     */
+    public function summaryFor(?User $user): array
+    {
+        $cfg = $this->config();
+        $hasSchema = $this->hasSchema();
+
+        if (! $user) {
             return [
-                'status' => 'claimed',
-                'period' => $window,
-                'settings' => $settings,
-                'grant' => $existing,
-                'real_staked' => (float) $existing->real_staked,
-                'real_returned' => (float) $existing->real_returned,
-                'net_loss' => (float) $existing->net_loss,
-                'cashback' => (float) $existing->amount,
-                'claimable' => false,
-                'unavailable' => false,
-                'settled_tickets' => (int) ($existing->metadata['settled_tickets'] ?? 0),
-                'open_tickets' => 0,
+                'config' => $cfg,
+                'has_schema' => $hasSchema,
+                'eligible_user' => false,
+                'today' => null,
+                'yesterday' => null,
+                'claimable_days' => [],
+                'total_claimable' => 0.0,
+                'lifetime_claimed' => 0.0,
+                'history' => collect(),
             ];
         }
 
-        $calc = $this->calculateForPeriod($user, $window['start'], $window['end'], $verifyWithProvider);
-        $cashback = $this->cashbackAmount($calc['net_loss'], $settings);
+        $eligibleUser = $this->isEligibleUser($user);
+        $today = $this->dailyMetricsForUser($user, now(), $cfg);
+        $yesterdayDate = now()->subDay();
+        $yesterday = $this->dailyMetricsForUser($user, $yesterdayDate, $cfg);
 
-        $budgetLeft = $this->remainingDailyBudget($settings);
-        if ($budgetLeft !== null && $cashback > $budgetLeft) {
-            $cashback = 0.0;
+        $windowStart = now()->subDays($cfg['claim_window_days'])->toDateString();
+        $claimedDates = [];
+        $lifetimeClaimed = 0.0;
+        $history = collect();
+
+        if ($hasSchema) {
+            $claimedDates = SportCashbackClaim::query()
+                ->where('user_id', $user->id)
+                ->where('period_date', '>=', $windowStart)
+                ->pluck('period_date')
+                ->flip()
+                ->all();
+
+            $lifetimeClaimed = round((float) SportCashbackClaim::query()
+                ->where('user_id', $user->id)
+                ->sum('cashback_amount'), 2);
+
+            $history = SportCashbackClaim::query()
+                ->where('user_id', $user->id)
+                ->latest('period_date')
+                ->latest('id')
+                ->limit(14)
+                ->get();
         }
 
-        $status = match (true) {
-            $calc['unavailable'] => 'unavailable',
-            $cashback >= 0.01 => 'claimable',
-            $calc['open_tickets'] > 0 && $calc['net_loss'] < $settings['min_loss'] => 'pending_settlement',
-            default => 'none',
-        };
+        $claimableDays = [];
+        $totalClaimable = 0.0;
 
-        return [
-            'status' => $status,
-            'period' => $window,
-            'settings' => $settings,
-            'grant' => null,
-            'real_staked' => $calc['real_staked'],
-            'real_returned' => $calc['real_returned'],
-            'net_loss' => $calc['net_loss'],
-            'cashback' => $cashback,
-            'claimable' => $status === 'claimable',
-            'unavailable' => $calc['unavailable'],
-            'settled_tickets' => $calc['settled_tickets'],
-            'open_tickets' => $calc['open_tickets'],
-        ];
-    }
-
-    /**
-     * Compute real-cash settled net loss for `$user` over `[$start, $end]`.
-     *
-     * @return array{real_staked: float, real_returned: float, net_loss: float, settled_tickets: int, open_tickets: int, unavailable: bool}
-     */
-    public function calculateForPeriod(User $user, Carbon $start, Carbon $end, bool $verifyWithProvider = true): array
-    {
-        $empty = [
-            'real_staked' => 0.0,
-            'real_returned' => 0.0,
-            'net_loss' => 0.0,
-            'settled_tickets' => 0,
-            'open_tickets' => 0,
-            'unavailable' => false,
-        ];
-
-        if (! self::tablesReady() || ! $this->isEligibleUser($user)) {
-            return $empty;
-        }
-
-        $bets = WinhouseTransaction::query()
-            ->where('user_id', $user->id)
-            ->where('action', 'bet')
-            ->whereBetween('created_at', [$start, $end])
-            ->get(['id', 'ticket_id', 'amount', 'metadata']);
-
-        if ($bets->isEmpty()) {
-            return $empty;
-        }
-
-        // Aggregate real-cash stake per ticket.
-        $realStakeByTicket = [];
-        foreach ($bets as $bet) {
-            $ticketId = (string) ($bet->ticket_id ?? '');
-            if ($ticketId === '') {
-                continue;
-            }
-            $meta = is_array($bet->metadata) ? $bet->metadata : [];
-            $realStake = array_key_exists('withdrawable_debit', $meta)
-                ? max(0.0, round((float) $meta['withdrawable_debit'], 2))
-                : max(0.0, round((float) $bet->amount, 2));
-
-            $realStakeByTicket[$ticketId] = round(($realStakeByTicket[$ticketId] ?? 0.0) + $realStake, 2);
-        }
-
-        // Drop tickets with zero real-cash stake (100% bonus bets never earn cashback).
-        $realStakeByTicket = array_filter($realStakeByTicket, fn (float $v): bool => $v >= 0.01);
-        if ($realStakeByTicket === []) {
-            return $empty;
-        }
-
-        $ticketIds = array_keys($realStakeByTicket);
-
-        // Load all win/void settlements for these tickets (settlements may arrive after period_end).
-        $settlements = WinhouseTransaction::query()
-            ->where('user_id', $user->id)
-            ->whereIn('ticket_id', $ticketIds)
-            ->whereIn('action', ['win', 'void'])
-            ->get(['ticket_id', 'action', 'amount', 'metadata']);
-
-        $realReturnedByTicket = [];
-        $hasLocalSettlement = [];
-        foreach ($settlements as $tx) {
-            $ticketId = (string) $tx->ticket_id;
-            $hasLocalSettlement[$ticketId] = true;
-            $meta = is_array($tx->metadata) ? $tx->metadata : [];
-            $bonusKept = max(0.0, round((float) ($meta['bonus_kept'] ?? 0), 2));
-            $realReturn = max(0.0, round((float) $tx->amount - $bonusKept, 2));
-            $realReturnedByTicket[$ticketId] = round(($realReturnedByTicket[$ticketId] ?? 0.0) + $realReturn, 2);
-        }
-
-        // Tickets without a local win/void row may be either LOST or still OPEN.
-        // Verify their status with WinHouse before counting them as losses.
-        $unsettledLocally = array_values(array_diff($ticketIds, array_keys($hasLocalSettlement)));
-        $providerStatuses = [];
-        $unavailable = false;
-
-        if ($unsettledLocally !== [] && $verifyWithProvider) {
-            if (! $this->ticketsClient->configured()) {
-                $unavailable = true;
-            } else {
-                $providerResult = $this->fetchPlayerTicketStatuses($user->id, $start, $end);
-                if (! $providerResult['ok']) {
-                    $unavailable = true;
-                } else {
-                    $providerStatuses = $providerResult['statuses'];
+        if ($eligibleUser) {
+            for ($daysAgo = 1; $daysAgo <= $cfg['claim_window_days']; $daysAgo++) {
+                $d = now()->subDays($daysAgo);
+                $dKey = $d->toDateString();
+                if (isset($claimedDates[$dKey])) {
+                    continue;
+                }
+                $metrics = $daysAgo === 1 ? $yesterday : $this->dailyMetricsForUser($user, $d, $cfg);
+                if ($metrics['eligible'] && $metrics['cashback_amount'] > 0) {
+                    $claimableDays[] = $metrics;
+                    $totalClaimable = round($totalClaimable + $metrics['cashback_amount'], 2);
                 }
             }
         }
 
-        $realStaked = 0.0;
-        $realReturned = 0.0;
-        $settledCount = 0;
-        $openCount = 0;
-
-        foreach ($realStakeByTicket as $ticketId => $stake) {
-            if (isset($hasLocalSettlement[$ticketId])) {
-                $realStaked = round($realStaked + $stake, 2);
-                $realReturned = round($realReturned + ($realReturnedByTicket[$ticketId] ?? 0.0), 2);
-                $settledCount++;
-                continue;
-            }
-
-            if ($unavailable) {
-                $openCount++;
-                continue;
-            }
-
-            $status = $providerStatuses[$ticketId] ?? null;
-            if ($status === 'lost') {
-                $realStaked = round($realStaked + $stake, 2);
-                $settledCount++;
-            } elseif (in_array($status, ['void', 'cancelled', 'rejected', 'refunded'], true)) {
-                // Voided/cancelled ticket without local void row yet: treat as neutral (0 loss).
-                continue;
-            } else {
-                // Open, pending, won (awaiting callback), or unknown: never count as loss.
-                $openCount++;
-            }
-        }
-
-        $netLoss = max(0.0, round($realStaked - $realReturned, 2));
+        $yesterday['already_claimed'] = isset($claimedDates[$yesterdayDate->toDateString()]);
 
         return [
-            'real_staked' => $realStaked,
-            'real_returned' => $realReturned,
-            'net_loss' => $netLoss,
-            'settled_tickets' => $settledCount,
-            'open_tickets' => $openCount,
-            'unavailable' => $unavailable,
+            'config' => $cfg,
+            'has_schema' => $hasSchema,
+            'eligible_user' => $eligibleUser,
+            'today' => $today,
+            'yesterday' => $yesterday,
+            'claimable_days' => $claimableDays,
+            'total_claimable' => $totalClaimable,
+            'lifetime_claimed' => $lifetimeClaimed,
+            'history' => $history,
         ];
     }
 
     /**
-     * Claim / grant cashback for `$user` for the most recently completed period.
-     * Credits `users.credits` ONLY (play-only bonus credit) and writes a matching
-     * `wallet_transactions` row inside a locked transaction.
-     *
-     * @throws RuntimeException when called interactively and the claim cannot proceed
+     * Atomically verify eligibility and credit daily sports cashback for a closed day.
      */
-    public function claim(User $user, string $source = 'player', ?Carbon $now = null): ?SportsCashbackGrant
-    {
-        if (! $this->enabled()) {
-            if ($source === 'player') {
-                throw new RuntimeException('Sportsbook cashback is currently turned off.');
-            }
+    public function claimForDate(
+        User $user,
+        Carbon $date,
+        string $source = SportCashbackClaim::SOURCE_PLAYER_CLAIM,
+        ?User $issuedBy = null,
+    ): SportCashbackClaim {
+        if (! $this->hasSchema()) {
+            throw ValidationException::withMessages([
+                'cashback' => 'Sports Cashback table is not migrated yet. Please ask an administrator to run pending migrations.',
+            ]);
+        }
 
-            return null;
+        $cfg = $this->config();
+        if (! $cfg['enabled']) {
+            throw ValidationException::withMessages([
+                'cashback' => 'Daily Sports Cashback is currently paused by the operator.',
+            ]);
         }
 
         if (! $this->isEligibleUser($user)) {
-            if ($source === 'player') {
-                throw new RuntimeException('This account is not eligible for sportsbook cashback.');
-            }
-
-            return null;
-        }
-
-        $settings = $this->settings();
-        $window = $this->lastCompletedPeriod($now);
-
-        // Quick pre-check before calling WinHouse API.
-        if (SportsCashbackGrant::query()->where('user_id', $user->id)->where('period_key', $window['key'])->exists()) {
-            if ($source === 'player') {
-                throw new RuntimeException('You have already claimed your cashback for '.$window['label'].'.');
-            }
-
-            return null;
-        }
-
-        // Compute settled real-cash loss outside the DB lock (may call WinHouse HTTP API).
-        $calc = $this->calculateForPeriod($user, $window['start'], $window['end'], true);
-        if ($calc['unavailable']) {
-            if ($source === 'player') {
-                throw new RuntimeException('Sportsbook ticket verification is temporarily unavailable. Please try again in a minute.');
-            }
-
-            return null;
-        }
-
-        $cashback = $this->cashbackAmount($calc['net_loss'], $settings);
-        if ($cashback < 0.01) {
-            if ($source === 'player') {
-                throw new RuntimeException(
-                    $calc['open_tickets'] > 0
-                        ? 'Your qualifying tickets are still open. Cashback unlocks once they settle.'
-                        : 'You need at least '.Money::exact($settings['min_loss']).' in settled real-cash sportsbook losses for '.$window['label'].' to claim cashback.'
-                );
-            }
-
-            return null;
-        }
-
-        return DB::transaction(function () use ($user, $source, $settings, $window, $calc, $cashback): ?SportsCashbackGrant {
-            $locked = User::query()->lockForUpdate()->find($user->id);
-            if (! $locked || ! $this->isEligibleUser($locked)) {
-                return null;
-            }
-
-            // Re-check idempotency under row lock.
-            if (SportsCashbackGrant::query()->where('user_id', $locked->id)->where('period_key', $window['key'])->exists()) {
-                if ($source === 'player') {
-                    throw new RuntimeException('You have already claimed your cashback for '.$window['label'].'.');
-                }
-
-                return null;
-            }
-
-            $budgetLeft = $this->remainingDailyBudget($settings);
-            if ($budgetLeft !== null && $cashback > $budgetLeft) {
-                if ($source === 'player') {
-                    throw new RuntimeException('Today\'s sportsbook cashback budget has been reached. Please check back tomorrow.');
-                }
-
-                return null;
-            }
-
-            $grant = SportsCashbackGrant::create([
-                'user_id' => $locked->id,
-                'period_key' => $window['key'],
-                'period_start' => $window['start'],
-                'period_end' => $window['end'],
-                'real_staked' => $calc['real_staked'],
-                'real_returned' => $calc['real_returned'],
-                'net_loss' => $calc['net_loss'],
-                'percent' => $settings['percent'],
-                'amount' => $cashback,
-                'status' => SportsCashbackGrant::STATUS_ACTIVE,
-                'source' => $source,
-                'expires_at' => $settings['valid_days'] > 0 ? now()->addDays($settings['valid_days']) : null,
-                'metadata' => [
-                    'settled_tickets' => $calc['settled_tickets'],
-                    'open_tickets_excluded' => $calc['open_tickets'],
-                ],
+            throw ValidationException::withMessages([
+                'cashback' => 'This account is not eligible for Daily Sports Cashback.',
             ]);
+        }
 
-            // Play-only credit: increment `credits` only, leaving `withdrawable_balance` untouched.
-            // BonusPlay automatically keeps this stake play-only when played on sportsbook/casino.
-            $locked->increment('credits', $cashback);
+        $targetDay = $date->copy()->startOfDay();
+        $todayStart = now()->startOfDay();
 
-            $pctLabel = rtrim(rtrim(number_format($settings['percent'], 2), '0'), '.');
-            WalletTransaction::create([
-                'ledger_key' => self::LEDGER_PREFIX.$window['key'].'-u'.$locked->id,
-                'user_id' => $locked->id,
-                'type' => 'bonus',
-                'amount' => $cashback,
-                'status' => 'success',
-                'method' => 'sports_cashback',
-                'reason' => $pctLabel.'% sportsbook cashback ('.$window['label'].', play-only)',
-                'currency' => Money::code(),
-                'source_type' => 'sports_cashback_grant',
-                'source_id' => $grant->id,
-                'metadata' => [
-                    'period_key' => $window['key'],
-                    'net_loss' => $calc['net_loss'],
-                    'percent' => $settings['percent'],
-                    'source' => $source,
-                    'withdrawable' => false,
-                    'expires_at' => $grant->expires_at?->toIso8601String(),
-                ],
+        if (! $targetDay->lt($todayStart)) {
+            throw ValidationException::withMessages([
+                'period_date' => 'Today\'s sports bets are still settling. Cashback unlocks once the day closes (at midnight).',
             ]);
-
-            return $grant;
-        });
-    }
-
-    /* ------------------------------------------------------------------ */
-    /* Scheduler jobs: auto-payout & expiry                                */
-    /* ------------------------------------------------------------------ */
-
-    /**
-     * Auto-credit eligible players for the last completed period when
-     * `sports_cashback_auto_payout` is enabled (or triggered by an admin).
-     * Bounded by both player count and wall-clock time so it stays safe inside
-     * the 90-second `/api/system/tick` web-worker budget.
-     *
-     * @return array{paid: int, total: float, checked: int}
-     */
-    public function runAutoPayout(int $limit = 30, float $budgetSeconds = 25.0, bool $force = false, ?Carbon $now = null): array
-    {
-        $summary = ['paid' => 0, 'total' => 0.0, 'checked' => 0];
-        if (! $this->enabled()) {
-            return $summary;
         }
 
-        $settings = $this->settings();
-        if (! $force && ! $settings['auto_payout']) {
-            return $summary;
-        }
-
-        $window = $this->lastCompletedPeriod($now);
-        $deadline = microtime(true) + $budgetSeconds;
-
-        $alreadyPaidIds = SportsCashbackGrant::query()
-            ->where('period_key', $window['key'])
-            ->pluck('user_id');
-
-        $candidateIds = WinhouseTransaction::query()
-            ->where('action', 'bet')
-            ->whereBetween('created_at', [$window['start'], $window['end']])
-            ->when($alreadyPaidIds->isNotEmpty(), fn ($q) => $q->whereNotIn('user_id', $alreadyPaidIds))
-            ->select('user_id')
-            ->distinct()
-            ->limit($limit)
-            ->pluck('user_id');
-
-        if ($candidateIds->isEmpty()) {
-            return $summary;
-        }
-
-        $users = User::query()
-            ->whereIn('id', $candidateIds)
-            ->where('role', User::ROLE_PLAYER)
-            ->where('active', true)
-            ->where(fn ($q) => $q->whereNull('member_type')->orWhere('member_type', '!=', 'shop'))
-            ->get();
-
-        $source = $force ? 'admin' : 'auto';
-        foreach ($users as $user) {
-            if (microtime(true) >= $deadline) {
-                break;
-            }
-            $summary['checked']++;
-            try {
-                $grant = $this->claim($user, $source, $now);
-                if ($grant) {
-                    $summary['paid']++;
-                    $summary['total'] = round($summary['total'] + (float) $grant->amount, 2);
-                }
-            } catch (\Throwable $e) {
-                Log::warning('Sportsbook cashback auto-payout skipped a player.', [
-                    'user_id' => $user->id,
-                    'period' => $window['key'],
-                    'error' => $e->getMessage(),
+        if ($source === SportCashbackClaim::SOURCE_PLAYER_CLAIM) {
+            $earliestAllowed = $todayStart->copy()->subDays($cfg['claim_window_days']);
+            if ($targetDay->lt($earliestAllowed)) {
+                throw ValidationException::withMessages([
+                    'period_date' => 'Claims are available for the last '.$cfg['claim_window_days'].' closed days.',
                 ]);
             }
         }
 
-        return $summary;
+        $periodDate = $targetDay->toDateString();
+
+        return DB::transaction(function () use ($user, $targetDay, $periodDate, $cfg, $source, $issuedBy): SportCashbackClaim {
+            $lockedUser = User::query()->lockForUpdate()->findOrFail($user->id);
+
+            if (! $this->isEligibleUser($lockedUser)) {
+                throw ValidationException::withMessages([
+                    'cashback' => 'This account is not eligible for Daily Sports Cashback.',
+                ]);
+            }
+
+            $exists = SportCashbackClaim::query()
+                ->where('user_id', $lockedUser->id)
+                ->where('period_date', $periodDate)
+                ->exists();
+
+            if ($exists) {
+                throw ValidationException::withMessages([
+                    'cashback' => 'Sports Cashback for '.$periodDate.' has already been credited.',
+                ]);
+            }
+
+            $metrics = $this->dailyMetricsForUser($lockedUser, $targetDay, $cfg);
+
+            if (! $metrics['eligible'] || $metrics['cashback_amount'] <= 0) {
+                throw ValidationException::withMessages([
+                    'cashback' => 'Not eligible for '.$periodDate.' — minimum net loss is '.Money::format($cfg['min_net_loss'], 2).' (your settled net loss was '.Money::format($metrics['net_loss'], 2).').',
+                ]);
+            }
+
+            $amountStr = number_format($metrics['cashback_amount'], 2, '.', '');
+            $creditType = $cfg['credit_as_real']
+                ? SportCashbackClaim::CREDIT_REAL
+                : SportCashbackClaim::CREDIT_BONUS;
+
+            $claim = SportCashbackClaim::create([
+                'user_id' => $lockedUser->id,
+                'period_date' => $periodDate,
+                'total_staked' => number_format($metrics['total_staked'], 2, '.', ''),
+                'total_won' => number_format($metrics['total_won'], 2, '.', ''),
+                'total_void' => number_format($metrics['total_void'], 2, '.', ''),
+                'net_loss' => number_format($metrics['net_loss'], 2, '.', ''),
+                'rate_pct' => number_format($metrics['rate_pct'], 2, '.', ''),
+                'cashback_amount' => $amountStr,
+                'credit_type' => $creditType,
+                'source' => $source,
+                'issued_by_user_id' => $issuedBy?->id,
+                'claimed_at' => now(),
+            ]);
+
+            $lockedUser->increment('credits', $amountStr);
+            if ($cfg['credit_as_real']) {
+                $lockedUser->increment('withdrawable_balance', $amountStr);
+            }
+
+            $tx = WalletTransaction::create([
+                'ledger_key' => 'sport-cashback-'.$lockedUser->id.'-'.$periodDate,
+                'user_id' => $lockedUser->id,
+                'type' => 'bonus',
+                'amount' => $amountStr,
+                'status' => 'success',
+                'method' => 'sports_cashback',
+                'reason' => 'Daily Sports Cashback ('.$periodDate.' · '.rtrim(rtrim(number_format($cfg['rate_pct'], 2, '.', ''), '0'), '.').'% · '.($cfg['credit_as_real'] ? 'Real Balance' : 'Bonus').')',
+                'currency' => Money::code(),
+                'source_type' => 'sport_cashback',
+                'source_id' => $claim->id,
+                'metadata' => [
+                    'period_date' => $periodDate,
+                    'net_loss' => $metrics['net_loss'],
+                    'rate_pct' => $cfg['rate_pct'],
+                    'source' => $source,
+                    'withdrawable' => $cfg['credit_as_real'],
+                ],
+            ]);
+
+            $claim->update(['wallet_transaction_id' => $tx->id]);
+            WalletReconciliationService::forgetCachedAnomalyCount();
+
+            return $claim->fresh(['walletTransaction']);
+        });
     }
 
     /**
-     * Expire overdue cashback grants, removing only unused play-only credit
-     * (never withdrawable cash) and recording a `bonus_forfeit` ledger row.
+     * Preview all unclaimed eligible players and liability for a given closed date (used by Admin panel & Batch Issuer).
+     *
+     * @return array{
+     *   period_date: string,
+     *   eligible_count: int,
+     *   total_liability: float,
+     *   already_claimed_count: int,
+     *   already_paid_amount: float,
+     *   candidates: list<array{user: User, metrics: array<string, mixed>}>
+     * }
+     */
+    public function eligibleSummaryForDate(Carbon $date): array
+    {
+        $cfg = $this->config();
+        $periodDate = $date->toDateString();
+        $start = $date->copy()->startOfDay();
+        $end = $date->copy()->endOfDay();
+
+        $alreadyClaimedIds = [];
+        $alreadyClaimedCount = 0;
+        $alreadyPaidAmount = 0.0;
+
+        if ($this->hasSchema()) {
+            $claimedRows = SportCashbackClaim::query()
+                ->where('period_date', $periodDate)
+                ->get(['user_id', 'cashback_amount']);
+            $alreadyClaimedIds = $claimedRows->pluck('user_id')->flip()->all();
+            $alreadyClaimedCount = $claimedRows->count();
+            $alreadyPaidAmount = round((float) $claimedRows->sum('cashback_amount'), 2);
+        }
+
+        if (! TableGuard::has('winhouse_transactions')) {
+            return [
+                'period_date' => $periodDate,
+                'eligible_count' => 0,
+                'total_liability' => 0.0,
+                'already_claimed_count' => $alreadyClaimedCount,
+                'already_paid_amount' => $alreadyPaidAmount,
+                'candidates' => [],
+            ];
+        }
+
+        $userIds = WinhouseTransaction::query()
+            ->whereNotNull('user_id')
+            ->where('action', 'bet')
+            ->whereBetween('created_at', [$start, $end])
+            ->distinct()
+            ->pluck('user_id')
+            ->filter(fn ($id) => ! isset($alreadyClaimedIds[$id]))
+            ->values();
+
+        $users = $userIds->isNotEmpty()
+            ? User::query()
+                ->whereIn('id', $userIds)
+                ->where('role', User::ROLE_PLAYER)
+                ->where('active', true)
+                ->where(fn ($q) => $q->whereNull('member_type')->orWhere('member_type', '!=', 'shop'))
+                ->get()
+            : collect();
+
+        $candidates = [];
+        $totalLiability = 0.0;
+
+        foreach ($users as $user) {
+            $metrics = $this->dailyMetricsForUser($user, $date, $cfg);
+            if (! $metrics['eligible'] || $metrics['cashback_amount'] <= 0) {
+                continue;
+            }
+
+            $candidates[] = [
+                'user' => $user,
+                'metrics' => $metrics,
+            ];
+            $totalLiability = round($totalLiability + $metrics['cashback_amount'], 2);
+        }
+
+        usort($candidates, fn (array $a, array $b) => $b['metrics']['cashback_amount'] <=> $a['metrics']['cashback_amount']);
+
+        return [
+            'period_date' => $periodDate,
+            'eligible_count' => count($candidates),
+            'total_liability' => $totalLiability,
+            'already_claimed_count' => $alreadyClaimedCount,
+            'already_paid_amount' => $alreadyPaidAmount,
+            'candidates' => $candidates,
+        ];
+    }
+
+    /**
+     * Issue daily sports cashback to every eligible unclaimed player for a closed date.
+     *
+     * @return array{period_date: string, issued_count: int, total_paid: float, skipped_count: int}
+     */
+    public function issueBatchForDate(
+        Carbon $date,
+        string $source = SportCashbackClaim::SOURCE_ADMIN_BATCH,
+        ?User $admin = null,
+    ): array {
+        if (! $this->hasSchema()) {
+            throw ValidationException::withMessages([
+                'cashback' => 'Sports Cashback table is not migrated yet. Please run migrations in Configuration.',
+            ]);
+        }
+
+        $targetDay = $date->copy()->startOfDay();
+        if (! $targetDay->lt(now()->startOfDay())) {
+            throw ValidationException::withMessages([
+                'date' => 'Select a closed date before today so all matches have settled.',
+            ]);
+        }
+
+        $preview = $this->eligibleSummaryForDate($targetDay);
+        $issuedCount = 0;
+        $skippedCount = 0;
+        $totalPaid = 0.0;
+
+        foreach ($preview['candidates'] as $entry) {
+            try {
+                $claim = $this->claimForDate($entry['user'], $targetDay, $source, $admin);
+                $issuedCount++;
+                $totalPaid = round($totalPaid + (float) $claim->cashback_amount, 2);
+            } catch (ValidationException) {
+                $skippedCount++;
+            }
+        }
+
+        return [
+            'period_date' => $targetDay->toDateString(),
+            'issued_count' => $issuedCount,
+            'total_paid' => $totalPaid,
+            'skipped_count' => $skippedCount,
+        ];
+    }
+
+    /**
+     * Expire any legacy time-limited play-only grants in `sports_cashback_grants`
+     * if that table exists, removing only unused play-only credit and never
+     * touching withdrawable cash.
      */
     public function expireDue(): int
     {
-        if (! self::tablesReady()) {
+        if (! TableGuard::has('sports_cashback_grants')) {
             return 0;
         }
 
@@ -630,76 +628,5 @@ class SportsCashbackService
             });
 
         return $closed;
-    }
-
-    /* ------------------------------------------------------------------ */
-    /* Helpers                                                             */
-    /* ------------------------------------------------------------------ */
-
-    private function cashbackAmount(float $netLoss, array $settings): float
-    {
-        if ($netLoss <= 0 || $netLoss < $settings['min_loss'] || $settings['percent'] <= 0) {
-            return 0.0;
-        }
-
-        $amount = round($netLoss * $settings['percent'] / 100, 2);
-        if ($settings['max_amount'] > 0) {
-            $amount = min($amount, $settings['max_amount']);
-        }
-
-        return $amount >= 0.01 ? round($amount, 2) : 0.0;
-    }
-
-    private function remainingDailyBudget(array $settings): ?float
-    {
-        if ($settings['daily_budget'] <= 0) {
-            return null;
-        }
-
-        $today = (float) SportsCashbackGrant::query()
-            ->where('created_at', '>=', now()->startOfDay())
-            ->sum('amount');
-
-        return max(0.0, round($settings['daily_budget'] - $today, 2));
-    }
-
-    /**
-     * Fetch ticket statuses for one player in `[$start, $end]` from WinHouse.
-     *
-     * @return array{ok: bool, statuses: array<string, string>}
-     */
-    private function fetchPlayerTicketStatuses(int $userId, Carbon $start, Carbon $end): array
-    {
-        $statuses = [];
-        $fromIso = $start->copy()->utc()->toIso8601String();
-        // WinHouse `to` filter is exclusive; add 1 second to include bets at 23:59:59.
-        $toIso = $end->copy()->addSecond()->utc()->toIso8601String();
-
-        for ($page = 0; $page < 3; $page++) {
-            $result = $this->ticketsClient->tickets([
-                'player_id' => 'player_'.$userId,
-                'from' => $fromIso,
-                'to' => $toIso,
-                'limit' => WinhouseTicketsClient::SCAN_LIMIT,
-                'offset' => $page * WinhouseTicketsClient::SCAN_LIMIT,
-            ], cacheSeconds: 30);
-
-            if (! $result['ok']) {
-                return ['ok' => false, 'statuses' => []];
-            }
-
-            foreach ($result['tickets'] as $ticket) {
-                $id = (string) ($ticket['id'] ?? '');
-                if ($id !== '' && (int) ($ticket['player_id'] ?? 0) === $userId) {
-                    $statuses[$id] = strtolower((string) ($ticket['status'] ?? 'open'));
-                }
-            }
-
-            if (count($result['tickets']) < WinhouseTicketsClient::SCAN_LIMIT) {
-                break;
-            }
-        }
-
-        return ['ok' => true, 'statuses' => $statuses];
     }
 }

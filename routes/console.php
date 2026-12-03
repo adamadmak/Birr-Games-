@@ -93,15 +93,15 @@ Schedule::call(fn () => \App\Services\BonusPlay::prune())
     ->dailyAt('03:30')
     ->withoutOverlapping(10);
 
-// Sportsbook cashback: expire overdue play-only grants and run optional auto-payout.
+// Sportsbook cashback: expire any legacy overdue grants and auto-issue Daily Sports Cashback after midnight.
 // Both safely no-op until the cashback migration has been applied and enabled.
 Schedule::call(fn () => app(\App\Services\SportsCashbackService::class)->expireDue())
     ->name('expire-sports-cashback')
     ->hourly()
     ->withoutOverlapping(10);
-Schedule::call(fn () => app(\App\Services\SportsCashbackService::class)->runAutoPayout())
-    ->name('payout-sports-cashback')
-    ->hourlyAt(12)
+Schedule::command('sports:issue-cashback')
+    ->name('sports-issue-daily-cashback')
+    ->dailyAt('00:15')
     ->withoutOverlapping(10);
 
 // Passwords the bot sent are removed from the chat a few minutes later. A failed delete

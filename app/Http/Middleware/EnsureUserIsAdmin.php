@@ -47,6 +47,7 @@ class EnsureUserIsAdmin
             str_starts_with($routeName, 'admin.promotions.'),
             str_starts_with($routeName, 'admin.wagering.'),
             str_starts_with($routeName, 'admin.shamo.'),
+            str_starts_with($routeName, 'admin.sports-cashback.'),
             str_starts_with($routeName, 'admin.module') => 'promotions.manage',
             str_starts_with($routeName, 'admin.telegram.') => 'telegram.manage',
             str_starts_with($routeName, 'admin.predictions.') => 'promotions.manage',

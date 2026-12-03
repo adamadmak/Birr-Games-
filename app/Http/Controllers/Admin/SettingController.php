@@ -293,21 +293,24 @@ class SettingController
     }
 
     /**
-     * What the Sports Cashback tab shows: whether the table exists, unused
-     * cashback held by players, today/month totals, and the latest 25 grants.
+     * What the Sports Cashback tab shows: whether the table exists,
+     * today/month/all-time totals, and the latest 25 claims.
      */
     private function cashbackState(): array
     {
         $service = app(\App\Services\SportsCashbackService::class);
-        $ready = \App\Services\SportsCashbackService::tablesReady();
+        $ready = $service->hasSchema();
+        $yesterday = now()->subDay()->startOfDay();
         $state = [
             'ready' => $ready,
-            'outstanding' => 0.0,
+            'config' => $service->config(),
+            'all_time' => 0.0,
             'today' => 0.0,
             'month' => 0.0,
             'month_count' => 0,
-            'period' => $service->lastCompletedPeriod(),
-            'grants' => collect(),
+            'yesterday_label' => $yesterday->format('M j, Y'),
+            'yesterday_date' => $yesterday->toDateString(),
+            'claims' => collect(),
         ];
 
         if (! $ready) {
@@ -315,12 +318,17 @@ class SettingController
         }
 
         try {
-            $grants = \App\Models\SportsCashbackGrant::query();
-            $state['outstanding'] = (float) (clone $grants)->active()->selectRaw('COALESCE(SUM(amount - forfeited), 0) AS total')->value('total');
-            $state['today'] = (float) (clone $grants)->where('created_at', '>=', now()->startOfDay())->sum('amount');
-            $state['month'] = (float) (clone $grants)->where('created_at', '>=', now()->startOfMonth())->sum('amount');
-            $state['month_count'] = (clone $grants)->where('created_at', '>=', now()->startOfMonth())->count();
-            $state['grants'] = \App\Models\SportsCashbackGrant::query()->with('user:id,name,username,phone')->latest('id')->limit(25)->get();
+            $claims = \App\Models\SportCashbackClaim::query();
+            $state['all_time'] = (float) (clone $claims)->sum('cashback_amount');
+            $state['today'] = (float) (clone $claims)->where('created_at', '>=', now()->startOfDay())->sum('cashback_amount');
+            $state['month'] = (float) (clone $claims)->where('created_at', '>=', now()->startOfMonth())->sum('cashback_amount');
+            $state['month_count'] = (clone $claims)->where('created_at', '>=', now()->startOfMonth())->count();
+            $state['claims'] = \App\Models\SportCashbackClaim::query()
+                ->with(['user:id,name,username,phone', 'issuedBy:id,name'])
+                ->latest('period_date')
+                ->latest('id')
+                ->limit(25)
+                ->get();
         } catch (\Throwable) {
             $state['ready'] = false;
         }
@@ -328,23 +336,27 @@ class SettingController
         return $state;
     }
 
-    /** Trigger one manual payout pass for the last completed cashback period. */
-    public function runSportsCashback(\App\Services\SportsCashbackService $cashback): RedirectResponse
+    /** Trigger one manual payout pass for yesterday's closed sportsbook day. */
+    public function runSportsCashback(Request $request, \App\Services\SportsCashbackService $cashback): RedirectResponse
     {
-        if (! \App\Services\SportsCashbackService::tablesReady()) {
+        if (! $cashback->hasSchema()) {
             return back()->withErrors(['cashback' => 'Apply the waiting schema updates on the System tab first.']);
         }
-        if (! $cashback->enabled()) {
-            return back()->withErrors(['cashback' => 'Turn sportsbook cashback on and save before running a payout.']);
+        if (! $cashback->config()['enabled']) {
+            return back()->withErrors(['cashback' => 'Turn Daily Sports Cashback on and save before running a payout.']);
         }
 
-        $result = $cashback->runAutoPayout(limit: 50, budgetSeconds: 25.0, force: true);
+        $result = $cashback->issueBatchForDate(
+            now()->subDay()->startOfDay(),
+            \App\Models\SportCashbackClaim::SOURCE_ADMIN_BATCH,
+            $request->user()
+        );
 
         return redirect()
             ->route('admin.settings.index', ['tab' => 'cashback'])
-            ->with('admin_status', $result['paid'] === 0
-                ? sprintf('Checked %d player(s) for the last completed period — no new cashback was due.', $result['checked'])
-                : sprintf('Paid %s ETB in sportsbook cashback to %d player(s) (checked %d).', number_format($result['total'], 2), $result['paid'], $result['checked']));
+            ->with('admin_status', $result['issued_count'] === 0
+                ? sprintf('No unclaimed eligible players found for %s.', $result['period_date'])
+                : sprintf('Paid %s in sportsbook cashback for %s to %d player(s).', \App\Support\Money::format($result['total_paid'], 2), $result['period_date'], $result['issued_count']));
     }
 
     /** Send a message to the signed-in administrator with the SMTP account from the Security tab. */
@@ -472,8 +484,8 @@ class SettingController
         }
 
         if ($section === 'cashback') {
-            $validated['sports_cashback_enabled'] = $request->boolean('sports_cashback_enabled');
-            $validated['sports_cashback_auto_payout'] = $request->boolean('sports_cashback_auto_payout');
+            $validated['sport_cashback_enabled'] = $request->boolean('sport_cashback_enabled') ? '1' : '0';
+            $validated['sport_cashback_real_balance'] = $request->boolean('sport_cashback_real_balance') ? '1' : '0';
         }
 
         if ($section === 'security') {
@@ -635,14 +647,12 @@ class SettingController
                 'deposit_bonus_forfeit_on_withdrawal' => ['nullable', 'boolean'],
             ],
             'cashback' => [
-                'sports_cashback_enabled' => ['nullable', 'boolean'],
-                'sports_cashback_period' => ['required', Rule::in(['daily', 'weekly'])],
-                'sports_cashback_percent' => ['required', 'numeric', 'min:1', 'max:50'],
-                'sports_cashback_min_loss' => ['required', 'numeric', 'min:0', 'max:10000000'],
-                'sports_cashback_max_amount' => ['required', 'numeric', 'min:0', 'max:10000000'],
-                'sports_cashback_daily_budget' => ['required', 'numeric', 'min:0', 'max:1000000000'],
-                'sports_cashback_valid_days' => ['required', 'integer', 'min:0', 'max:365'],
-                'sports_cashback_auto_payout' => ['nullable', 'boolean'],
+                'sport_cashback_enabled' => ['nullable', 'boolean'],
+                'sport_cashback_real_balance' => ['nullable', 'boolean'],
+                'sport_cashback_rate_pct' => ['required', 'numeric', 'min:1', 'max:50'],
+                'sport_cashback_min_loss' => ['required', 'numeric', 'min:0', 'max:1000000'],
+                'sport_cashback_max_payout' => ['required', 'numeric', 'min:0', 'max:10000000'],
+                'sport_cashback_claim_days' => ['required', 'integer', 'min:1', 'max:30'],
             ],
             'agent' => [
                 'agent_commission_amount' => ['required', 'numeric', 'min:0', 'max:1000000'],

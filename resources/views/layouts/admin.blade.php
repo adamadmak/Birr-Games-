@@ -90,6 +90,7 @@
             <a class="{{ request()->routeIs('admin.wagering.*') ? 'active' : '' }}" href="{{ route('admin.wagering.index') }}" data-testid="nav-wagering"><span><i class="fa-solid fa-percent"></i></span><em>Wagering config</em></a>
             <a class="{{ request()->routeIs('admin.shamo.*') ? 'active' : '' }}" href="{{ route('admin.shamo.index') }}" data-testid="nav-shamo"><span><i class="fa-solid fa-bullseye"></i></span><em>Shamo campaigns</em></a>
             <a class="{{ request()->routeIs('admin.predictions.*') ? 'active' : '' }}" href="{{ route('admin.predictions.index') }}" data-testid="nav-predictions"><span><i class="fa-solid fa-futbol"></i></span><em>Prediction pools</em></a>
+            <a class="{{ request()->routeIs('admin.sports-cashback.*') ? 'active' : '' }}" href="{{ route('admin.sports-cashback.index') }}" data-testid="nav-sports-cashback"><span><i class="fa-solid fa-rotate-left"></i></span><em>Sports cashback</em></a>
             <a href="{{ route('admin.module', 'loyalty-bonus') }}" data-testid="nav-loyalty-bonus"><span><i class="fa-solid fa-medal"></i></span><em>Loyalty bonus</em></a>
             <a href="{{ route('admin.module', 'challenges') }}" data-testid="nav-challenges"><span><i class="fa-solid fa-flag-checkered"></i></span><em>Challenges</em></a>
             <a href="{{ route('admin.module', 'tournaments') }}" data-testid="nav-tournaments"><span><i class="fa-solid fa-trophy"></i></span><em>Tournaments</em></a>

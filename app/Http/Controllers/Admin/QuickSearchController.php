@@ -151,6 +151,7 @@ class QuickSearchController
             ['label' => 'Casino engine', 'hint' => 'Games, providers and lobbies', 'icon' => 'fa-solid fa-dice', 'url' => route('admin.game-engine.index'), 'permission' => 'casino.manage'],
             ['label' => 'Payment gateways', 'hint' => 'Banks and wallets', 'icon' => 'fa-solid fa-credit-card', 'url' => route('admin.payment-gateways.index'), 'permission' => 'payments.manage'],
             ['label' => 'Promotions', 'hint' => 'Bonuses and campaigns', 'icon' => 'fa-solid fa-gift', 'url' => route('admin.promotions.index'), 'permission' => 'promotions.manage'],
+            ['label' => 'Sports Cashback', 'hint' => '10% daily sports net-loss cashback rules and batch payouts', 'icon' => 'fa-solid fa-rotate-left', 'url' => route('admin.sports-cashback.index'), 'permission' => 'promotions.manage'],
             ['label' => 'Broadcast bot', 'hint' => 'Telegram campaigns', 'icon' => 'fa-solid fa-tower-broadcast', 'url' => route('admin.telegram.index'), 'permission' => 'telegram.manage'],
             ['label' => 'Configuration', 'hint' => 'Platform settings', 'icon' => 'fa-solid fa-gear', 'url' => route('admin.settings.index'), 'permission' => 'settings.manage'],
             ['label' => 'Administrators', 'hint' => 'Staff accounts and roles', 'icon' => 'fa-solid fa-user-shield', 'url' => route('admin.administrators.index'), 'permission' => 'administrators.manage'],

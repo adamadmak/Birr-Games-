@@ -1,40 +1,58 @@
-@if (! empty($cashbackSummary))
+@if (! empty($cashbackSummary) && ! empty($cashbackSummary['config']['enabled']))
     @php
         $cb = $cashbackSummary;
-        $pct = rtrim(rtrim(number_format((float) $cb['settings']['percent'], 2), '0'), '.');
-        $periodWord = $cb['period']['period'] === 'daily' ? __('Daily') : __('Weekly');
+        $cfg = $cb['config'];
+        $pct = rtrim(rtrim(number_format((float) $cfg['rate_pct'], 2, '.', ''), '0'), '.');
+        $claimableDays = $cb['claimable_days'] ?? [];
+        $totalClaimable = (float) ($cb['total_claimable'] ?? 0);
+        $firstDay = $claimableDays[0] ?? null;
+        $yesterday = $cb['yesterday'] ?? null;
+        $hasClaimable = $totalClaimable >= 0.01 && $firstDay !== null;
+        $alreadyClaimedYesterday = ! empty($yesterday['already_claimed']);
+        $showOnBets = request()->routeIs('player.bets');
     @endphp
-    <section class="sports-cashback-card is-{{ $cb['status'] }}" aria-label="{{ __('Sportsbook Cashback') }}">
-        <div class="sports-cashback-copy">
-            <span class="sports-cashback-badge">{{ $periodWord }} {{ $pct }}% {{ __('Cashback') }}</span>
-            @if ($cb['status'] === 'claimable')
-                <strong>{{ __('Claim :amount play-only cashback', ['amount' => \App\Support\Money::exact($cb['cashback'])]) }}</strong>
-                <p>{{ __('Based on :loss settled real-cash sportsbook loss (:period).', ['loss' => \App\Support\Money::exact($cb['net_loss']), 'period' => $cb['period']['label']]) }}</p>
-            @elseif ($cb['status'] === 'claimed')
-                <strong>{{ __(':amount cashback credited', ['amount' => \App\Support\Money::exact($cb['cashback'])]) }}</strong>
-                <p>{{ __('Credited to your play balance for :period.', ['period' => $cb['period']['label']]) }}</p>
-            @elseif ($cb['status'] === 'pending_settlement')
-                <strong>{{ __('Tickets awaiting settlement') }}</strong>
-                <p>{{ __('You have :count open ticket(s) from :period. Cashback unlocks once matches finish.', ['count' => $cb['open_tickets'], 'period' => $cb['period']['label']]) }}</p>
-            @elseif ($cb['status'] === 'unavailable')
-                <strong>{{ __('Sportsbook cashback active') }}</strong>
-                <p>{{ __('Ticket verification is briefly unavailable. Refresh in a minute to check :period.', ['period' => $cb['period']['label']]) }}</p>
-            @else
-                <strong>{{ __('Up to :pct% back on settled sportsbook losses', ['pct' => $pct]) }}</strong>
-                <p>{{ __('Min :min settled real-cash loss for :period.', ['min' => \App\Support\Money::exact($cb['settings']['min_loss']), 'period' => $cb['period']['label']]) }}</p>
-            @endif
-        </div>
-        <div class="sports-cashback-action">
-            @if ($cb['claimable'])
-                <form method="POST" action="{{ route('player.sports-cashback.claim') }}">
-                    @csrf
-                    <button type="submit" class="button button-primary cashback-claim-btn">{{ __('Claim :amount', ['amount' => \App\Support\Money::exact($cb['cashback'])]) }}</button>
-                </form>
-            @elseif ($cb['status'] === 'claimed')
-                <span class="sports-cashback-pill is-done">&#10003; {{ __('Claimed') }}</span>
-            @elseif (! request()->routeIs('player.bets'))
-                <a class="button button-soft" href="{{ route('player.bets') }}">{{ __('My Bets') }}</a>
-            @endif
-        </div>
-    </section>
+    @if ($hasClaimable || $showOnBets)
+        <section class="sports-cashback-card {{ $hasClaimable ? 'is-claimable' : ($alreadyClaimedYesterday ? 'is-claimed' : '') }}" aria-label="{{ __('Sports Cashback') }}">
+            <div class="sports-cashback-copy">
+                <span class="sports-cashback-badge">{{ __('Daily') }} {{ $pct }}% {{ __('Cashback') }}</span>
+                @if ($hasClaimable)
+                    <strong>{{ __('Claim :amount cashback', ['amount' => \App\Support\Money::exact($totalClaimable)]) }}</strong>
+                    <p>
+                        {{ count($claimableDays) === 1
+                            ? __('Based on :loss settled sports net loss (:date). Credited to your :mode.', [
+                                'loss' => \App\Support\Money::exact($firstDay['net_loss']),
+                                'date' => $firstDay['period_date'],
+                                'mode' => $cfg['credit_as_real'] ? __('Real Balance') : __('Bonus Balance'),
+                            ])
+                            : __('You have :count unclaimed eligible days ready in your Sports Cashback hub.', ['count' => count($claimableDays)]) }}
+                    </p>
+                @elseif ($alreadyClaimedYesterday)
+                    <strong>{{ __('Yesterday\'s cashback credited') }}</strong>
+                    <p>{{ __('Track today\'s live progress and view your payout history on the Sports Cashback hub.') }}</p>
+                @else
+                    <strong>{{ __('Up to :pct% back daily on settled sports losses', ['pct' => $pct]) }}</strong>
+                    <p>{{ __('Min :min daily net loss · up to :max/day in :mode.', [
+                        'min' => \App\Support\Money::format($cfg['min_net_loss'], 0),
+                        'max' => $cfg['max_payout'] > 0 ? \App\Support\Money::format($cfg['max_payout'], 0) : __('Unlimited'),
+                        'mode' => $cfg['credit_as_real'] ? __('Real Balance') : __('Bonus Balance'),
+                    ]) }}</p>
+                @endif
+            </div>
+            <div class="sports-cashback-action">
+                @if ($hasClaimable && count($claimableDays) === 1)
+                    <form method="POST" action="{{ route('sports-cashback.claim') }}">
+                        @csrf
+                        <input type="hidden" name="period_date" value="{{ $firstDay['period_date'] }}">
+                        <button type="submit" class="button button-primary cashback-claim-btn">{{ __('Claim :amount', ['amount' => \App\Support\Money::exact($firstDay['cashback_amount'])]) }}</button>
+                    </form>
+                @elseif ($hasClaimable)
+                    <a class="button button-primary" href="{{ route('sports-cashback.index') }}">{{ __('Claim :amount', ['amount' => \App\Support\Money::exact($totalClaimable)]) }}</a>
+                @elseif ($alreadyClaimedYesterday)
+                    <a class="button button-soft" href="{{ route('sports-cashback.index') }}">{{ __('View History') }}</a>
+                @else
+                    <a class="button button-soft" href="{{ route('sports-cashback.index') }}">{{ __('Track & Rules') }}</a>
+                @endif
+            </div>
+        </section>
+    @endif
 @endif

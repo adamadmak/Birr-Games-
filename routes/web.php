@@ -39,6 +39,8 @@ Route::get('/', [SportsHomeController::class, 'index'])->name('sportsbook');
 Route::get('/casino', [LobbyController::class, 'index'])->name('home');
 Route::redirect('/sportsbook', '/', 301);
 Route::get('/promotions', [LobbyController::class, 'promotions'])->name('promotions');
+Route::get('/sports-cashback', [\App\Http\Controllers\SportsCashbackController::class, 'index'])->name('sports-cashback.index');
+Route::post('/sports-cashback/claim', [\App\Http\Controllers\SportsCashbackController::class, 'claim'])->middleware(['auth', 'throttle:10,1,sports-cashback-hub'])->name('sports-cashback.claim');
 
 // Operator-uploaded hero artwork, served from the database (see App\Models\SiteMedia).
 Route::get('/media/hero/{slot}/{version}', [\App\Http\Controllers\MediaController::class, 'hero'])
@@ -273,6 +275,9 @@ Route::prefix('admin')->name('admin.')->middleware(['auth', 'admin', 'audit.admi
     Route::get('/sports/tickets/{ticket}/print', [AdminSportsTicketController::class, 'print'])->where('ticket', '[A-Za-z0-9_.:\-]{1,80}')->name('sports.tickets.print');
     // Pays a win WinHouse settled but the wallet never received. Once per ticket; needs the deposit permission.
     Route::post('/sports/tickets/{ticket}/credit-win', [AdminSportsTicketController::class, 'creditWin'])->where('ticket', '[A-Za-z0-9_.:\-]{1,80}')->middleware('throttle:20,1,admin-credit-win')->name('sports.tickets.credit-win');
+    Route::get('/sports-cashback', [\App\Http\Controllers\Admin\SportsCashbackController::class, 'index'])->name('sports-cashback.index');
+    Route::put('/sports-cashback', [\App\Http\Controllers\Admin\SportsCashbackController::class, 'update'])->name('sports-cashback.update');
+    Route::post('/sports-cashback/issue-batch', [\App\Http\Controllers\Admin\SportsCashbackController::class, 'issueBatch'])->middleware('throttle:10,1')->name('sports-cashback.issue-batch');
     Route::get('/payment-gateways', [AdminPaymentGatewayController::class, 'index'])->name('payment-gateways.index');
     Route::post('/payment-gateways', [AdminPaymentGatewayController::class, 'store'])->name('payment-gateways.store');
     Route::patch('/payment-gateways/{gateway}/toggle', [AdminPaymentGatewayController::class, 'toggle'])->name('payment-gateways.toggle');
