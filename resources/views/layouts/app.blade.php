@@ -156,33 +156,26 @@
             document.addEventListener('click', onUserGesture, { passive: true });
         })();
     </script>
-    <script>try{if(sessionStorage.getItem('lucy-splash-seen')==='1')document.documentElement.classList.add('splash-seen');}catch(e){}</script>
+    {{-- Per-page head hints first (e.g. sportsbook iframe preconnect) so DNS+TLS starts immediately. --}}
+    @stack('head')
+    {{-- Minified primary stylesheet, served with immutable cache-busting. --}}
+    <link rel="stylesheet" href="/css/lucy-play.min.css?v={{ @filemtime(public_path('css/lucy-play.min.css')) ?: time() }}">
+    @if (request()->routeIs('login', 'register', 'password.*', 'player.profile', 'player.telegram.*'))
+        {{-- Shows what is being typed into a password box. Loaded only on pages with password fields. --}}
+        <link rel="stylesheet" href="/css/password-reveal.css?v={{ @filemtime(public_path('css/password-reveal.css')) ?: time() }}">
+        <script defer src="/js/password-reveal.js?v={{ @filemtime(public_path('js/password-reveal.js')) ?: time() }}"></script>
+    @endif
+    {{-- Non-blocking font load: system UI renders instantly on light networks, Urbanist swaps in asynchronously. --}}
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    {{-- One variable font covers every weight the stylesheet asks for (300-950),
-         loaded non-blocking so slow carriers never stall first paint. --}}
-    <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Urbanist:wght@300..900&display=swap" onload="this.onload=null;this.rel='stylesheet'">
-    <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Urbanist:wght@300..900&display=swap"></noscript>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Urbanist:wght@500;600;700;800&display=swap" media="print" onload="this.media='all'">
+    <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Urbanist:wght@500;600;700;800&display=swap"></noscript>
     @if (app()->getLocale() === 'am')
-        {{-- Urbanist has no Ge'ez glyphs, so Amharic would fall back to whatever the
-             device happens to have. Noto Sans Ethiopic is fetched only for this locale. --}}
-        <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Noto+Sans+Ethiopic:wght@400;500;600;700&display=swap" onload="this.onload=null;this.rel='stylesheet'">
-        <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+Ethiopic:wght@400;500;600;700&display=swap"></noscript>
+        {{-- Urbanist has no Ge'ez glyphs, so Noto Sans Ethiopic is fetched only for Amharic. --}}
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+Ethiopic:wght@400;600;700&display=swap" media="print" onload="this.media='all'">
+        <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+Ethiopic:wght@400;600;700&display=swap"></noscript>
     @endif
-    {{-- Font Awesome was loaded on every player page for four icons on a single
-         screen; those are inline SVG now, so the webfont is gone entirely. --}}
-    <link rel="stylesheet" href="/css/lucy-play.css?v={{ @filemtime(public_path('css/lucy-play.css')) ?: time() }}">
-    {{-- Shows what is being typed into a password box. A stored password is a
-         bcrypt hash and cannot be turned back into text, so this is the only
-         "view password" there can be. --}}
-    <link rel="stylesheet" href="/css/password-reveal.css?v={{ @filemtime(public_path('css/password-reveal.css')) ?: time() }}">
-    <script defer src="/js/password-reveal.js?v={{ @filemtime(public_path('js/password-reveal.js')) ?: time() }}"></script>
-    {{-- The mark is the first thing painted in the bar and on the splash, so it
-         is the likely largest-contentful-paint element. Fetch it alongside the
-         stylesheet rather than waiting for the parser to reach the <img>. --}}
-    <link rel="preload" as="image" href="{{ asset('logo.png') }}" fetchpriority="high">
-    {{-- Per-page additions to <head>: the auth forms push the Turnstile loader here. --}}
-    @stack('head')
+    <link rel="preload" as="image" href="/logo.webp" type="image/webp" fetchpriority="high">
 </head>
 @php
     /*
@@ -202,12 +195,6 @@
     $playerShell = auth()->check() || request()->routeIs('sportsbook');
 @endphp
 <body class="@auth player-authenticated @else player-guest @endauth{{ $playerShell ? ' player-shell' : '' }}" data-telegram-user-id="{{ auth()->user()?->telegramSubscriber?->telegram_user_id }}">
-    <div class="splash-screen" id="splashScreen">
-        <img class="splash-logo" src="{{ asset('logo.png') }}" alt="Vamoseone" width="816" height="306" fetchpriority="high" decoding="async">
-        <div class="splash-loading-track">
-            <div class="splash-loading-bar"></div>
-        </div>
-    </div>
     <div class="ambient ambient-one"></div>
     <div class="ambient ambient-two"></div>
 
@@ -217,7 +204,7 @@
                 <button class="player-menu-toggle" type="button" data-player-menu-toggle aria-label="Open player navigation">&#9776;</button>
 
                 <a class="brand player-brand" href="{{ url('/') }}" aria-label="Vamoseone home">
-                    <img class="brand-logo" src="{{ asset('logo.png') }}" alt="Vamoseone logo" width="816" height="306" fetchpriority="high" decoding="async">
+                    <picture><source srcset="/logo.webp" type="image/webp"><img class="brand-logo" src="{{ asset('logo.png') }}" alt="Vamoseone logo" width="360" height="135" fetchpriority="high" decoding="async"></picture>
                 </a>
                 {{-- Phone only: the lobby carries the game search. --}}
                 <a class="player-search-link" href="{{ route('home') }}" aria-label="{{ __('Search games') }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.8-3.8"/></svg></a>
@@ -256,7 +243,7 @@
 
             <aside class="player-sidebar" data-player-sidebar>
                 <a class="player-vip-card" href="{{ route('promotions') }}">
-                    <img class="player-vip-img" src="{{ asset('images/vip-gems.png') }}" alt="VIP Rewards">
+                    <img class="player-vip-img" src="{{ asset('images/vip-gems.png') }}" alt="VIP Rewards" width="44" height="44" loading="lazy" decoding="async">
                     <div><small>{{ __('Claim your') }}</small><strong>{{ __('VIP Rewards') }}</strong></div>
                     <span class="player-vip-arrow">&#9654;</span>
                 </a>
@@ -345,7 +332,7 @@
                 @endauth
                 <main class="player-stage">@yield('content')</main>
                 <footer class="site-footer player-footer">
-                    <div><a class="brand footer-brand" href="{{ url('/') }}"><img class="brand-logo" src="{{ asset('logo.png') }}" alt="Vamoseone logo" width="816" height="306" fetchpriority="high" decoding="async"></a><p>{{ __('Sports betting and casino games with an Ethiopian Birr wallet.') }}</p></div>
+                    <div><a class="brand footer-brand" href="{{ url('/') }}"><picture><source srcset="/logo.webp" type="image/webp"><img class="brand-logo" src="{{ asset('logo.png') }}" alt="Vamoseone logo" width="360" height="135" loading="lazy" decoding="async"></picture></a><p>{{ __('Sports betting and casino games with an Ethiopian Birr wallet.') }}</p></div>
                     <div><h3>{{ __('Explore') }}</h3><a href="{{ route('home') }}">{{ __('Game lobby') }}</a><a href="{{ route('promotions') }}">{{ __('Promotions') }}</a><a href="{{ auth()->check() ? route('player.wallet') : route('login') }}">{{ __('Birr wallet') }}</a></div>
                     <div><h3>{{ __('Player care') }}</h3><a href="{{ route('responsible') }}">{{ __('Responsible play') }}</a><a href="{{ route('about') }}">{{ __('About Vamoseone') }}</a><span>{{ __('18+ only') }}</span></div>
                     <div class="footer-note"><span class="status-dot"></span><p>{{ __('Play responsibly') }}</p><small>&copy; {{ date('Y') }} Vamoseone</small></div>
@@ -381,7 +368,7 @@
         </div>
     @else
         <header class="site-header">
-            <a class="brand" href="{{ url('/') }}" aria-label="Vamoseone home"><img class="brand-logo" src="{{ asset('logo.png') }}" alt="Vamoseone logo" width="816" height="306" fetchpriority="high" decoding="async"></a>
+            <a class="brand" href="{{ url('/') }}" aria-label="Vamoseone home"><picture><source srcset="/logo.webp" type="image/webp"><img class="brand-logo" src="{{ asset('logo.png') }}" alt="Vamoseone logo" width="360" height="135" fetchpriority="high" decoding="async"></picture></a>
             <button class="menu-toggle" type="button" data-menu-toggle aria-label="Toggle navigation">&#9776;</button>
             <nav class="main-nav" data-menu>
                 <a class="{{ request()->routeIs('sportsbook') ? 'active' : '' }}" href="{{ route('sportsbook') }}">{{ __('Sports') }}</a>
@@ -410,7 +397,7 @@
         @if ($errors->any())<div class="flash flash-error">{{ $errors->first() }}</div>@endif
         <main>@yield('content')</main>
         <footer class="site-footer">
-            <div><a class="brand footer-brand" href="{{ url('/') }}"><img class="brand-logo" src="{{ asset('logo.png') }}" alt="Vamoseone logo" width="816" height="306" fetchpriority="high" decoding="async"></a><p>Original entertainment built for Ethiopia with Birr-denominated play.</p></div>
+            <div><a class="brand footer-brand" href="{{ url('/') }}"><picture><source srcset="/logo.webp" type="image/webp"><img class="brand-logo" src="{{ asset('logo.png') }}" alt="Vamoseone logo" width="360" height="135" loading="lazy" decoding="async"></picture></a><p>Original entertainment built for Ethiopia with Birr-denominated play.</p></div>
             <div><h3>{{ __('Explore') }}</h3><a href="{{ route('home') }}">{{ __('Game lobby') }}</a><a href="{{ route('promotions') }}">{{ __('Promotions') }}</a><a href="{{ route('about') }}">{{ __('About Vamoseone') }}</a></div>
             <div><h3>{{ __('Player care') }}</h3><a href="{{ route('responsible') }}">{{ __('Responsible play') }}</a><a class="footer-telegram" href="{{ \App\Models\PlatformSetting::telegramSupportUrl() }}" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 240 240" width="18" height="18" aria-hidden="true"><circle cx="120" cy="120" r="120" fill="#29a9eb"></circle><path fill="#fff" d="m53 122 130-50c6-2 11 1 9 10l-22 104c-2 8-7 10-14 6l-38-28-18 17c-2 2-4 4-8 4l3-40 73-66c3-3-1-4-4-2l-90 57-39-12c-8-3-8-9 2-12z"></path></svg><span>{{ __('Chat with support') }}</span></a><span>{{ __('18+ only') }}</span></div>
             <div class="footer-note"><span class="status-dot"></span><p>{{ __('Play responsibly') }}</p><small>&copy; {{ date('Y') }} Vamoseone</small></div>
@@ -514,8 +501,8 @@
     @endauth
 
     {{-- Springs, drag and haptics (the apple-design skill). First: lobby-hero.js uses it. --}}
-    <script src="/js/fluid.js?v={{ @filemtime(public_path('js/fluid.js')) ?: time() }}" defer></script>
-    <script src="/js/lucy-play.js?v={{ @filemtime(public_path('js/lucy-play.js')) ?: time() }}" defer></script>
+    <script src="/js/fluid.min.js?v={{ @filemtime(public_path('js/fluid.min.js')) ?: time() }}" defer></script>
+    <script src="/js/lucy-play.min.js?v={{ @filemtime(public_path('js/lucy-play.min.js')) ?: time() }}" defer></script>
     @if (request()->routeIs('home', 'lobby*', 'games.index'))
         <script src="/js/lobby-rails.js?v={{ @filemtime(public_path('js/lobby-rails.js')) ?: time() }}" defer></script>
         <script src="/js/lobby-fx.js?v={{ @filemtime(public_path('js/lobby-fx.js')) ?: time() }}" defer></script>

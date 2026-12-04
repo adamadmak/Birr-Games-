@@ -3893,38 +3893,14 @@ body.player-guest {
     .sports-book iframe { height: calc(100dvh - 132px); min-height: 440px; }
 }
 
-/* ---------- Front page: casino shelf ---------------------------------------- */
-.home-casino { display: grid; gap: 14px; }
-.home-casino-head { display: flex; align-items: end; justify-content: space-between; gap: 16px; padding: 0 4px; }
-.home-casino-head .sports-eyebrow { color: var(--brand-sky); margin-bottom: 6px; }
-.home-casino-head h2 { margin: 0; font-size: clamp(20px, 2.4vw, 28px); letter-spacing: -.03em; }
-.home-casino-all {
-    display: inline-flex; align-items: center; gap: 6px; padding: 9px 16px; border-radius: 999px;
-    font-size: 13px; font-weight: 800; color: #fff; text-decoration: none; white-space: nowrap;
-    background: linear-gradient(90deg, var(--brand-royal), var(--brand-blue));
-    box-shadow: 0 8px 24px rgba(47, 123, 255, .3);
-    transition: filter .2s ease, transform .2s ease;
-}
-.home-casino-all:hover { filter: brightness(1.08); transform: translateY(-1px); }
-.home-casino-rail {
-    display: grid; grid-auto-flow: column; grid-auto-columns: clamp(150px, 15vw, 190px); gap: 14px;
-    overflow-x: auto; padding: 4px 4px 14px;
-    scroll-snap-type: x proximity; scrollbar-width: thin;
-}
-.home-casino-card { scroll-snap-align: start; display: grid; gap: 8px; text-decoration: none; color: inherit; }
-.home-casino-card .game-art { aspect-ratio: 1 / 1; border-radius: 16px; }
-.home-casino-card .game-info { display: grid; gap: 2px; padding: 0 2px; }
-.home-casino-card .game-info strong { font-size: 13px; }
-.home-casino-card .game-info small { color: var(--muted); font-size: 11px; }
-
 /* ============================================================================
    PHONE CHROME — sportsbook style
    On phones the shell takes the look of a classic betting app: a solid blue
-   top bar with Log in / Register, a Sports / Casino switch above the odds
-   board, and a solid blue bottom bar. Desktop keeps the glass layout above; these rules only apply
-   under 700px, the same breakpoint as the bottom bar.
+   top bar with Log in / Register and a solid blue bottom bar. Desktop keeps
+   the glass layout above; these rules only apply under 700px, the same
+   breakpoint as the bottom bar.
    ========================================================================== */
-.player-search-link, .home-mobile-banner, .home-switch { display: none; }
+.player-search-link, .home-mobile-banner { display: none; }
 .player-auth-btn {
     display: inline-flex; align-items: center; min-height: 36px; padding: 0 16px;
     border-radius: 9px; font-size: 12px; font-weight: 800; letter-spacing: .02em;
@@ -3967,24 +3943,10 @@ body.player-guest {
     .home-mobile-banner { display: block; }
     .home-mobile-banner .hero-banner { margin: 0; border-radius: 0; border-left: 0; border-right: 0; }
     .sports-home .win-ticker { margin: 8px 10px; }
-    .home-switch { display: flex; background: #e9edf4; }
-    .home-switch button, .home-switch a {
-        flex: 1 1 0; min-height: 50px; display: grid; place-items: center;
-        border: 0; background: transparent; color: #5a6480; cursor: pointer; text-decoration: none;
-        font: inherit; font-size: 12px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase;
-    }
-    .home-switch [aria-selected="true"] { background: #fff; color: #1d5fe0; box-shadow: inset 0 -3px 0 #1d5fe0; }
     .sports-book { margin: 0; border: 0; border-radius: 0; box-shadow: none; scroll-margin-top: calc(60px + var(--tg-top-inset)); }
     /* No min-height on phones: a frame taller than the screen parks the book's own tab bar and betslip below the fold (WinHouse docs §6). Account for Telegram fullscreen top inset and iOS home indicator safe-area. */
     .sports-book iframe { height: calc(100dvh - 60px - 64px - var(--tg-top-inset) - var(--safe-b)); min-height: 0; }
     .sports-booking-hint { margin: 8px 10px; }
-    .home-casino { padding: 14px 10px 0; }
-    .home-casino-head .sports-eyebrow { display: none; }
-    .home-casino-rail { grid-auto-flow: row; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-columns: auto; gap: 12px 8px; padding: 0; overflow: visible; }
-    .home-casino-card .game-art { border-radius: 12px; }
-    .home-casino-card .game-info strong { font-size: 12px; }
-    .sports-home[data-view="sports"] .home-casino { display: none; }
-    .sports-home[data-view="casino"] .sports-book { display: none; }
 
     /* ---- Bottom bar: a solid blue slab on the screen edge ---- */
     .player-mobile-nav {
@@ -4196,7 +4158,7 @@ html.splash-seen .splash-screen { display: none !important; }
 :where(.button, .auth-submit-btn, .wd-submit-btn, .wd-cancel-btn, .deposit-flow-primary, .deposit-flow-secondary,
        .copy-button, .wallet-mode-tabs a, .lobby-chip, .player-mobile-nav a, .player-mobile-nav button,
        .player-menu-toggle, .player-search-link, .player-deposit-btn, .player-wallet-pill, .player-auth-btn,
-       .home-switch button, .home-switch a, .home-casino-all, .player-side-nav a, .recent-chip,
+       .player-side-nav a, .recent-chip,
        .sports-booking-hint summary, .bets-pager a, .hero-dot, .bonus-claim-button,
        .cashback-claim-btn, .deposit-resume-actions button, .withdrawal-cancel-button, .auth-forgot):active:not(:disabled) {
     scale: .97;
@@ -4421,9 +4383,9 @@ html:lang(am) :is(h1, h2, h3, .page-intro h1, .prose-page > h1, .hero-copy h1, .
    instead of a tall grid. Lighter to paint: no blur, one small shadow, the
    empty layers removed from the markup, and rails off screen skip rendering.
    ============================================================================ */
-.game-card, .member-game-card, .home-casino-card { position: relative; }
+.game-card, .member-game-card { position: relative; }
 .member-game-card, .game-card { flex: 0 0 clamp(112px, 11vw, 150px); }
-.game-card .game-art, .member-game-card .game-art, .home-casino-card .game-art {
+.game-card .game-art, .member-game-card .game-art {
     aspect-ratio: 3 / 4;
     border-radius: 14px;
     border: 1px solid rgba(255, 255, 255, .10);
@@ -4443,7 +4405,7 @@ html:lang(am) :is(h1, h2, h3, .page-intro h1, .prose-page > h1, .hero-copy h1, .
     .game-card:hover .game-cover { transform: scale(1.05); }
 }
 /* The scrim the title reads on. */
-.game-card .game-art::after, .member-game-card .game-art::after, .home-casino-card .game-art::after {
+.game-card .game-art::after, .member-game-card .game-art::after {
     content: "";
     display: block;
     position: absolute;
@@ -4461,7 +4423,7 @@ html:lang(am) :is(h1, h2, h3, .page-intro h1, .prose-page > h1, .hero-copy h1, .
     opacity: 1;
     pointer-events: none;
 }
-.game-card .game-info, .member-game-card .game-info, .home-casino-card .game-info {
+.game-card .game-info, .member-game-card .game-info {
     position: absolute;
     left: 0; right: 0; bottom: 0;
     z-index: 3;
@@ -4471,7 +4433,7 @@ html:lang(am) :is(h1, h2, h3, .page-intro h1, .prose-page > h1, .hero-copy h1, .
     text-align: left;
     pointer-events: none;
 }
-.game-card .game-info strong, .member-game-card .game-info strong, .home-casino-card .game-info strong {
+.game-card .game-info strong, .member-game-card .game-info strong {
     display: block;
     overflow: hidden;
     color: #fff;
@@ -4484,7 +4446,7 @@ html:lang(am) :is(h1, h2, h3, .page-intro h1, .prose-page > h1, .hero-copy h1, .
     text-overflow: ellipsis;
     text-shadow: 0 1px 2px rgba(0, 0, 0, .55);
 }
-.game-card .game-info small, .home-casino-card .game-info small { color: rgba(255, 255, 255, .72); font-size: 10.5px; }
+.game-card .game-info small { color: rgba(255, 255, 255, .72); font-size: 10.5px; }
 /* Play appears on a pointer's hover only; a finger just taps the tile. */
 .game-card .play-button, .member-game-card .play-button { z-index: 3; top: 42%; }
 @media (hover: none) { .game-card .play-button, .member-game-card .play-button { display: none; } }
@@ -4514,9 +4476,6 @@ html:lang(am) :is(h1, h2, h3, .page-intro h1, .prose-page > h1, .hero-copy h1, .
     transform: none;
 }
 
-/* Home page shelf: same tiles, a little narrower. */
-.home-casino-rail { grid-auto-columns: clamp(112px, 12vw, 150px); }
-
 /* Phones: one swipeable row per provider instead of rows of three. */
 @media (max-width: 760px) {
     .member-game-grid, .game-grid, .player-guest .game-grid {
@@ -4538,8 +4497,6 @@ html:lang(am) :is(h1, h2, h3, .page-intro h1, .prose-page > h1, .hero-copy h1, .
         scroll-snap-align: start;
     }
     .player-guest .game-art, .member-game-card .game-art { aspect-ratio: 3 / 4; border-radius: 12px; box-shadow: none; }
-    .home-casino-rail { grid-auto-flow: column; grid-template-columns: none; grid-auto-columns: clamp(96px, 27vw, 124px); gap: 9px; overflow-x: auto; padding: 2px 0 8px; scroll-snap-type: x mandatory; scrollbar-width: none; }
-    .home-casino-rail::-webkit-scrollbar { display: none; }
     .member-game-card .game-info, .player-guest .game-card .game-info { padding: 0 7px 7px; text-align: left; }
     .member-game-card .game-info strong, .player-guest .game-card .game-info strong { font-size: 11.5px; }
 }
@@ -4551,7 +4508,7 @@ html:lang(am) :is(h1, h2, h3, .page-intro h1, .prose-page > h1, .hero-copy h1, .
     .game-card:hover .game-cover { transform: none; }
 }
 @media (prefers-contrast: more) {
-    .game-card .game-art::after, .member-game-card .game-art::after, .home-casino-card .game-art::after { background: linear-gradient(to top, rgba(0, 0, 0, .95) 0%, rgba(0, 0, 0, .6) 55%, transparent 100%); }
+    .game-card .game-art::after, .member-game-card .game-art::after { background: linear-gradient(to top, rgba(0, 0, 0, .95) 0%, rgba(0, 0, 0, .6) 55%, transparent 100%); }
 }
 
 /* ===== My Bets (player.bets) ===== */
@@ -4590,3 +4547,346 @@ html:lang(am) :is(h1, h2, h3, .page-intro h1, .prose-page > h1, .hero-copy h1, .
 .bets-pager a { color: var(--main-200, #9cc0ff); text-decoration: none; font-weight: 600; font-size: 13px; }
 @media (prefers-contrast: more) { .bet-picks small, .bet-slip > header small, .bet-slip > footer small { color: inherit; } }
 :where(.bets-tabs a):active { scale: .97; }
+
+/* ============================================================================
+   MOBILE-FIRST SPORTSBOOK HOMEPAGE & LIGHT-NETWORK PERFORMANCE
+   ========================================================================== */
+.brand picture { display: contents; }
+.site-footer { content-visibility: auto; contain-intrinsic-size: auto 220px; }
+
+/* Drop heavy blur GPU layers on phones so scrolling & painting stay 60fps. */
+@media (max-width: 760px) {
+    .ambient { display: none; }
+}
+
+.sports-home {
+    display: grid;
+    gap: 14px;
+    padding: 14px clamp(12px, 2vw, 24px) 44px;
+}
+
+/* Quick-action horizontal rail */
+.sports-quick-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding: 2px 0;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+}
+.sports-quick-bar::-webkit-scrollbar { display: none; }
+
+.sports-quick-pill {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-height: 38px;
+    padding: 0 14px;
+    border-radius: 999px;
+    border: 1px solid rgba(140, 180, 255, .18);
+    background: rgba(12, 24, 56, .82);
+    color: #e9f0ff;
+    font-size: 12.5px;
+    font-weight: 700;
+    letter-spacing: .01em;
+    text-decoration: none;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background .16s ease, border-color .16s ease, color .16s ease;
+}
+.sports-quick-pill:hover {
+    background: rgba(24, 48, 108, .92);
+    border-color: rgba(140, 180, 255, .38);
+    color: #fff;
+}
+.sports-quick-pill.is-primary {
+    background: linear-gradient(135deg, #1b56db, #2f7bff);
+    border-color: rgba(140, 188, 255, .5);
+    color: #fff;
+    box-shadow: 0 6px 18px rgba(47, 123, 255, .28);
+}
+.sports-quick-pill.is-gold {
+    background: rgba(255, 199, 44, .12);
+    border-color: rgba(255, 199, 44, .38);
+    color: #ffd966;
+}
+.sports-quick-pill.is-gold:hover {
+    background: rgba(255, 199, 44, .2);
+    border-color: rgba(255, 199, 44, .62);
+}
+
+.sports-live-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #3be9a4;
+    box-shadow: 0 0 0 3px rgba(59, 233, 164, .24);
+    flex: 0 0 auto;
+}
+
+/* Booking-code collapsible pill */
+.sports-booking-hint {
+    margin: 0;
+    padding: 10px 14px;
+    border-radius: 14px;
+    border: 1px solid rgba(140, 180, 255, .15);
+    background: rgba(10, 22, 52, .72);
+    font-size: 13px;
+    line-height: 1.45;
+}
+.sports-booking-hint summary {
+    cursor: pointer;
+    list-style: none;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 8px;
+}
+.sports-booking-ico { color: var(--brand-gold, #ffc72c); flex: 0 0 auto; }
+.sports-booking-hint summary strong { color: #ffd966; text-decoration: none; }
+.sports-booking-hint summary::after {
+    content: "";
+    margin-left: auto;
+    width: 8px;
+    height: 8px;
+    border-right: 2px solid rgba(255, 255, 255, .6);
+    border-bottom: 2px solid rgba(255, 255, 255, .6);
+    transform: rotate(45deg);
+    transition: transform .18s ease;
+}
+.sports-booking-hint[open] summary::after { transform: rotate(225deg); }
+.sports-booking-hint ol { color: rgba(235, 242, 255, .86); margin: 10px 0 2px; padding-left: 20px; display: grid; gap: 5px; }
+
+/* Sportsbook stage + lightweight network skeleton */
+.sports-book {
+    border-radius: 18px;
+    overflow: hidden;
+    border: 1px solid rgba(140, 180, 255, .2);
+    background: #08122b;
+    box-shadow: 0 18px 46px rgba(3, 10, 32, .48);
+    scroll-margin-top: 76px;
+}
+.sports-book-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 9px 14px;
+    background: linear-gradient(90deg, #0b1c48, #0f2c73);
+    border-bottom: 1px solid rgba(140, 180, 255, .16);
+}
+.sports-book-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12.5px;
+    color: #eef4ff;
+}
+.sports-book-status strong { font-weight: 800; letter-spacing: .01em; }
+.sports-book-focus {
+    padding: 5px 11px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, .2);
+    background: rgba(255, 255, 255, .08);
+    color: #fff;
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background .15s ease;
+}
+.sports-book-focus:hover { background: rgba(255, 255, 255, .16); }
+
+.sports-book-stage { position: relative; background: #08122b; }
+.sports-book-loader {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    display: grid;
+    place-content: center;
+    justify-items: center;
+    gap: 12px;
+    background:
+        radial-gradient(circle at 50% 35%, rgba(47, 123, 255, .18), transparent 55%),
+        #08122b;
+    color: rgba(235, 242, 255, .84);
+    font-size: 13px;
+    font-weight: 600;
+    pointer-events: none;
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity .22s ease, visibility .22s ease;
+}
+.sports-book.is-loading .sports-book-loader { opacity: 1; visibility: visible; }
+.sports-book-spinner {
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    border: 3px solid rgba(140, 180, 255, .2);
+    border-top-color: #ffc72c;
+    animation: sportsSpin .8s linear infinite;
+}
+@keyframes sportsSpin { to { transform: rotate(360deg); } }
+
+/* Below-the-fold sportsbook highlights strip */
+.sports-trust-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 120px;
+}
+.sports-trust-card {
+    display: grid;
+    grid-template-columns: 38px minmax(0, 1fr);
+    align-items: start;
+    gap: 12px;
+    padding: 14px 15px;
+    border-radius: 16px;
+    border: 1px solid rgba(140, 180, 255, .14);
+    background: linear-gradient(155deg, rgba(14, 28, 66, .84), rgba(8, 17, 42, .92));
+    color: inherit;
+    text-decoration: none;
+    transition: border-color .16s ease, background .16s ease;
+}
+a.sports-trust-card:hover {
+    border-color: rgba(255, 199, 44, .42);
+    background: linear-gradient(155deg, rgba(18, 38, 90, .9), rgba(10, 22, 54, .95));
+}
+.sports-trust-ico {
+    width: 38px;
+    height: 38px;
+    display: grid;
+    place-items: center;
+    border-radius: 11px;
+    background: rgba(47, 123, 255, .18);
+    border: 1px solid rgba(140, 180, 255, .28);
+    color: #82b4ff;
+}
+.sports-trust-ico.is-gold {
+    background: rgba(255, 199, 44, .15);
+    border-color: rgba(255, 199, 44, .35);
+    color: #ffc72c;
+}
+.sports-trust-card strong { display: block; font-size: 13.5px; font-weight: 800; color: #fff; margin-bottom: 3px; }
+.sports-trust-card p { margin: 0; font-size: 12px; line-height: 1.45; color: rgba(215, 228, 255, .74); }
+
+/* Mobile-first compact layout (<= 700px): keep an attractive spotlight header
+   while getting the live odds board immediately onto the first screen. */
+@media (max-width: 700px) {
+    .sports-home { padding: 8px 0 22px; gap: 8px; }
+
+    .sports-hero {
+        display: grid;
+        grid-template-columns: 1fr;
+        min-height: 0;
+        margin: 0 10px;
+        padding: 14px 15px;
+        gap: 10px;
+        border-radius: 16px;
+        background:
+            radial-gradient(circle at 92% 10%, rgba(255, 199, 44, .22), transparent 44%),
+            radial-gradient(circle at 12% 100%, rgba(47, 123, 255, .36), transparent 52%),
+            linear-gradient(128deg, #091c4f 0%, #103ea1 62%, #1a58d6 100%);
+        border: 1px solid rgba(140, 180, 255, .28);
+        box-shadow: 0 10px 26px rgba(4, 12, 40, .38);
+    }
+    .sports-hero-copy {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        grid-template-areas:
+            "eyebrow actions"
+            "title actions";
+        align-items: center;
+        gap: 3px 12px;
+    }
+    .sports-hero .sports-eyebrow {
+        grid-area: eyebrow;
+        margin: 0;
+        font-size: 10px;
+        letter-spacing: .12em;
+    }
+    .sports-hero h1 {
+        grid-area: title;
+        margin: 0;
+        font-size: 20px;
+        line-height: 1.08;
+        letter-spacing: -.025em;
+    }
+    .sports-hero p,
+    .sports-hero-perks,
+    .sports-hero-actions .button-soft { display: none; }
+    .sports-hero-actions { grid-area: actions; }
+    .sports-hero-actions .button-primary {
+        min-height: 38px;
+        padding: 0 14px;
+        border-radius: 10px;
+        font-size: 12.5px;
+        font-weight: 800;
+        white-space: nowrap;
+        background: #ffc72c;
+        color: #161000;
+        box-shadow: 0 6px 16px rgba(255, 199, 44, .28);
+    }
+
+    .sports-quick-bar { padding: 0 10px; gap: 7px; }
+    .sports-quick-pill { min-height: 36px; padding: 0 12px; font-size: 12px; }
+
+    .sportsbook-cashback-bar { margin: 0 10px; padding: 8px 12px; border-radius: 12px; }
+    .sports-cashback-card { margin: 0 10px; }
+    .sports-booking-hint { margin: 0 10px; padding: 9px 12px; border-radius: 12px; font-size: 12.5px; }
+
+    .sports-book {
+        margin: 0;
+        border-radius: 0;
+        border-left: 0;
+        border-right: 0;
+        box-shadow: none;
+        scroll-margin-top: calc(60px + var(--tg-top-inset));
+    }
+    .sports-book-bar { padding: 7px 12px; }
+    .sports-book-status { font-size: 12px; }
+    .sports-book iframe { height: calc(100dvh - 60px - 64px - 36px - var(--tg-top-inset) - var(--safe-b)); min-height: 440px; }
+
+    .sports-trust-grid {
+        grid-template-columns: 1fr;
+        gap: 8px;
+        padding: 4px 10px 0;
+    }
+    .sports-trust-card { padding: 12px 13px; border-radius: 14px; }
+}
+
+@media (max-width: 960px) and (min-width: 701px) {
+    .sports-trust-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* Amharic typography safeguards */
+:lang(am) .sports-hero h1,
+:lang(am) .sports-quick-pill,
+:lang(am) .sports-book-status,
+:lang(am) .sports-trust-card strong {
+    letter-spacing: normal;
+    line-height: 1.3;
+}
+
+/* Apple-design press feedback & accessibility */
+:where(.sports-quick-pill, .sports-book-focus, a.sports-trust-card):active { scale: .97; }
+
+@media (prefers-reduced-motion: reduce) {
+    .sports-book-spinner { animation: none; border-color: #ffc72c; }
+}
+@media (prefers-reduced-transparency: reduce) {
+    .sports-quick-pill,
+    .sports-booking-hint,
+    .sports-trust-card { background: #0c1b45; }
+}
+@media (prefers-contrast: more) {
+    .sports-hero,
+    .sports-quick-pill,
+    .sports-booking-hint,
+    .sports-book,
+    .sports-trust-card { border-color: rgba(255, 255, 255, .48); }
+    .sports-trust-card p { color: #ffffff; }
+}

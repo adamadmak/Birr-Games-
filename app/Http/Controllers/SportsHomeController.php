@@ -2,24 +2,18 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\Game;
 use App\Models\WinhouseSession;
 use App\Services\SportsCashbackService;
-use App\Support\CatalogCache;
 use App\Support\Winhouse;
-use App\Support\WinsTicker;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
 
 /**
- * The front page: the WinHouse sportsbook first, with a shelf of casino games
- * under it. The casino lobby itself lives at /casino (LobbyController).
+ * The front page: the WinHouse sportsbook. The casino lobby itself lives at
+ * /casino (LobbyController).
  */
 class SportsHomeController
 {
-    /** How many casino tiles sit under the book. A teaser, not the catalogue. */
-    private const CASINO_PICKS = 12;
-
     public function index(Request $request, SportsCashbackService $cashback): View
     {
         $player = $request->user();
@@ -27,16 +21,6 @@ class SportsHomeController
         return view('home', [
             'bookSrc' => $this->bookSrc($request),
             'cashbackSummary' => $player ? $cashback->summaryFor($player) : null,
-            // Identical for every visitor and changed only by catalog syncs, so it
-            // is cached like the lobby's featured game (revision-keyed, see CatalogCache).
-            'casinoPicks' => CatalogCache::rememberAux(
-                'home_casino_picks',
-                300,
-                fn () => Game::query()->available()->where('playable', true)->with('provider')
-                    ->orderByDesc('top_game')->orderBy('sort_order')->orderBy('id')
-                    ->take(self::CASINO_PICKS)->get()
-            ),
-            'recentWins' => WinsTicker::recent(),
         ]);
     }
 

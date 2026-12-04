@@ -10,7 +10,7 @@
  * Its other job is to exist at all: a service worker with a fetch handler is what
  * makes the browser offer "Install app" / "Add to Home Screen".
  */
-const VERSION = 'v2';
+const VERSION = 'v3';
 const ASSETS = `lucy-assets-${VERSION}`;
 const SHELL = `lucy-shell-${VERSION}`;
 const OFFLINE_URL = '/offline.html';
@@ -24,7 +24,7 @@ const NEVER_CACHE = /^\/(?:admin|agent|player|login|logout|register|telegram|gam
 self.addEventListener('install', (event) => {
     event.waitUntil(
         caches.open(SHELL)
-            .then((cache) => cache.addAll([OFFLINE_URL, '/icons/icon-192.png']))
+            .then((cache) => cache.addAll([OFFLINE_URL, '/logo.webp', '/icons/icon-192.png']))
             .then(() => self.skipWaiting())
     );
 });

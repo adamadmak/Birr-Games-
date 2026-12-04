@@ -1,41 +1,4 @@
 document.addEventListener('DOMContentLoaded', () => {
-
-    /*
-     * Splash screen.
-     *
-     * This used to hold for a fixed 1200ms plus a 400ms fade on EVERY page
-     * load, so a page that was ready in 200ms still sat behind the logo for
-     * over a second and a half — the single largest contributor to the app
-     * feeling slow. It now shows once per session (the point of a splash is
-     * the first impression, not every navigation) and holds only long enough
-     * to avoid flashing past.
-     */
-    const splash = document.getElementById('splashScreen');
-    if (splash) {
-        const SEEN_KEY = 'lucy-splash-seen';
-        let alreadySeen = false;
-        try { alreadySeen = sessionStorage.getItem(SEEN_KEY) === '1'; } catch (e) { /* private mode */ }
-
-        if (alreadySeen) {
-            splash.remove();
-        } else {
-            try { sessionStorage.setItem(SEEN_KEY, '1'); } catch (e) { /* ignore */ }
-            const minDisplay = 250; // just enough not to flash
-            const start = performance.now();
-            const dismiss = () => {
-                const remaining = Math.max(0, minDisplay - (performance.now() - start));
-                window.setTimeout(() => {
-                    splash.classList.add('fade-out');
-                    splash.addEventListener('transitionend', () => splash.remove(), { once: true });
-                    // Belt and braces: if the transition never fires, still clear it.
-                    window.setTimeout(() => splash.remove(), 500);
-                }, remaining);
-            };
-            if (document.readyState === 'complete') dismiss();
-            else window.addEventListener('load', dismiss, { once: true });
-        }
-    }
-
     const menuToggles = document.querySelectorAll('[data-menu-toggle]');
     const menu = document.querySelector('[data-menu]');
 
